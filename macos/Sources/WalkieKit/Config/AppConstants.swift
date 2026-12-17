@@ -1,0 +1,26 @@
+import Foundation
+
+/// Client-side defaults. The relay is authoritative for limits and sends its
+/// values in `room_joined`; these are used until then and as fallbacks.
+public enum AppConstants {
+    /// Default per-message character cap (mirrors the server's MAX_MESSAGE_CHARS).
+    public static let defaultMaxMessageChars = 140
+    /// Default send cooldown (mirrors the server's SEND_COOLDOWN_MS).
+    public static let defaultSendCooldown: TimeInterval = 10
+    /// How long a normal pop stays before fading out.
+    public static let defaultFadeDuration: TimeInterval = 6
+    /// How long the "Thread closed — Undo" bar stays before the close is committed.
+    public static let threadUndoWindow: TimeInterval = 3
+    /// Inactivity before a teammate is shown dimmed.
+    public static let defaultIdleTimeout: TimeInterval = 5 * 60
+    /// How often system idle time is sampled.
+    public static let idlePollInterval: TimeInterval = 20
+    /// Heartbeat cadence for the WebSocket transport.
+    public static let heartbeatInterval: TimeInterval = 20
+    /// Default relay endpoint for local development.
+    public static let defaultServerURL = "ws://localhost:8787/ws"
+    /// Teammate circles shown before collapsing into a `+N` overflow circle.
+    public static let maxVisibleAvatars = 4
+    /// Number of most-recently-active teammates shown when collapsed.
+    public static let collapsedVisibleAvatars = 3
+}

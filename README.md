@@ -1,0 +1,111 @@
+# Walkie-Talkie
+
+A floating, screen-share-invisible macOS overlay for quick messages with teammates while you're heads-down. There are two parts:
+
+| Folder | What it is |
+| --- | --- |
+| `server/` | A small WebSocket relay (Node 20+ and `ws`). It keeps rooms in memory and has a clean event router. |
+| `macos/` | A Swift Package (Swift 5.10, macOS 14+): SwiftUI views hosted in an AppKit `NSPanel`. |
+
+## Run it locally
+
+### 1. Start the relay
+
+```bash
+cd server
+npm install
+npm start            # ws://localhost:8787/ws  (health check: http://localhost:8787/healthz)
+npm test             # 8 integration tests over real sockets
+```
+
+You can override settings with environment variables: `PORT`, `MAX_MESSAGE_CHARS` (default 140), `SEND_COOLDOWN_MS` (default 10000), `REPLY_WINDOW_MS`, `CONFIRMATION_TTL_MS`, `EMPTY_ROOM_TTL_MS`, `HEARTBEAT_TIMEOUT_MS`. See `server/src/config.js`.
+
+To use it with teammates on the same network, start it with `HOST=0.0.0.0` (the default). Then have everyone set the server to `ws://<your-LAN-IP>:8787/ws` (click the gear icon in the lobby card).
+
+### 2. Run the macOS app
+
+You need Xcode 15.3 or newer (or a matching Swift toolchain) on macOS 14 Sonoma or later.
+
+```bash
+cd macos
+swift run WalkieTalkie                 # quickest way to try it
+# or build a real menu-bar .app:
+./scripts/make-app.sh && open build/WalkieTalkie.app
+# or open the package in Xcode:
+open Package.swift                     # pick the WalkieTalkie scheme, then Run
+swift test                             # 18 unit + wire-compatibility tests
+```
+
+On first launch, a lobby card appears in the top-right corner. Enter your name, then click **Create room** and share the 6-character code, or type a code and click **Join**. The app remembers the room and rejoins it on the next launch. A menu-bar antenna icon gives you the room code, Locked-In mode, corner, theme, size, the mention sound, Leave and Quit.
+
+To try it by yourself, open a terminal as a second teammate:
+
+```bash
+cd server && node scripts/cli.js ABC234 Sam     # use your room code
+```
+
+Type a line to broadcast it, or start it with `!` to send a Confirmation. Use `/r <messageId> text` to reply, `/c <messageId>` to confirm and `/x <threadId>` to close a thread. IDs show up in the terminal output. Two copies of the app on the same Mac share one anonymous identity, so to test with a second real client, use another Mac or another macOS user account.
+
+### Keys
+
+| Key | Action |
+| --- | --- |
+| `⇧Tab` (global) | Open the input bar. This remembers the app you were in. |
+| `Enter` | Send, start the 10-second cooldown, close the bar and put focus back where you were typing |
+| `⌘Enter` | Send as a **Confirmation** (or turn on the seal button first) |
+| `Esc` | Clear the text, close the bar and put focus back |
+| `@` | Autocomplete a teammate's name (↑/↓ to move, Tab/Enter to pick) |
+| `⌥⇧Tab` (global) | Open or close History. This also turns off Locked-In mode. |
+
+Note: a global `⇧Tab` hotkey takes over the normal "move focus back" shortcut in every app while Walkie-Talkie is running. That's what was asked for. The binding lives in `UserPreferences.summonHotkey` (stored as a Carbon key code and modifiers), so a Settings screen can change it later.
+
+## How it behaves
+
+- **Overlay.** It's a borderless, transparent `NSPanel` with `level = .floating` and `[.canJoinAllSpaces, .fullScreenAuxiliary]`, so it shows over full-screen apps and on every Space. It isn't a notification, so Do Not Disturb doesn't hide it. `sharingType = .none` hides everything (icons, pops, history and the input bar) from Zoom, Meet, Discord and screenshots.
+- **Click-through.** The panel keeps `ignoresMouseEvents = true` by default. Each interactive view reports its frame through a SwiftUI preference (`overlayRegion(_:)`). Global and local mouse monitors turn mouse handling on only while the pointer is over one of those frames. That same check drives hover, which pauses a pop's fade timer.
+- **Corners.** Drag the avatar cluster anywhere. When you let go, it snaps to the nearest corner of that screen's `visibleFrame`, which sits below the menu bar and clear of the Dock. Content always stacks from the corner toward the center: top corners grow downward, bottom corners grow upward.
+- **Icon state.** Up to 4 teammates are shown in full. With 5 or more, you see the 3 most recently active plus a `+N` circle. Teammates who have been idle for 5 minutes (system idle time, sampled every 20 seconds) appear dimmed and desaturated. Hover the cluster to see the History and **Truly Locked In** buttons. Locked-In mode hides the overlay but keeps the socket connected. To leave it, use the menu bar icon or `⌥⇧Tab`.
+- **One pop at a time.** A normal message fades after 6 seconds, with a shrinking bar. Hovering pauses the fade and shows **Reply**. A newer normal message replaces an older one, but never replaces an @mention aimed at you or a pinned Confirmation. Mentions and confirmations that arrive while another one is showing wait in a queue, so they're never lost. Mentions play a quiet "Tink" (you can turn this off). Everything else is silent.
+- **Confirmation.** It stays pinned with a **Confirm** button. Confirming sends a silent check back, and History shows who has confirmed and who is still pending. It clears once everyone confirms.
+- **Mini threads.** Replying to a pop turns that message into a thread in History. It stays until anyone clicks **Close**. The person who closes it gets a 3-second "Thread closed — Undo" bar. After that, the server deletes the thread for everyone and sends the room a fading "{Name} deleted thread" note.
+- **Limits.** The 140-character cap and the 10-second cooldown are enforced in the UI (a live counter and a draining ring) and again on the server, which replies with `cooldown` / `too_long` errors.
+
+## Architecture
+
+```
+macos/Sources/WalkieKit/
+  Core/      Models, wire Protocol (ClientEvent / ServerEvent), PopArbiter + FadeTimer,
+             MentionParser, RoomSession (the messaging engine, @Observable)
+  Services/  RoomTransport protocol + WebSocketRoomTransport, AuthProvider + AnonymousAuthProvider,
+             IdleTimeMonitor, GlobalHotkeyManager (Carbon), FocusRestorer, NudgePlayer
+  UI/        OverlayPanel, OverlayController (placement, click-through, key loop),
+             OverlayRootView, IconStateView, MessagePopView, HistoryStateView, InputBarView, LobbyView
+  Config/    WalkieTheme tokens + ThemeRegistry + EnvironmentKey, UserPreferences (UserDefaults),
+             KeyCombo, ScreenCorner, AppConstants
+  App/       AppCoordinator (composition root), StatusMenuController
+macos/Sources/WalkieTalkie/  @main entry point (accessory app, no Dock icon)
+
+server/src/
+  index.js / server.js   HTTP + WebSocket bootstrap; every dependency is injectable
+  router.js              type -> handler event router; ProtocolError -> `error` frame
+  relay.js               handlers: join_room, leave_room, presence_update, send_message,
+                         confirm_message, reply_thread, close_thread, heartbeat
+  store/                 RoomRepository interface (async) + InMemoryRoomRepository
+  transport/             LocalHub fan-out (swap for Redis pub/sub) + Connection
+  auth.js                AuthRegistry + AnonymousAuthVerifier (add Google here)
+```
+
+Extension points:
+
+- **Themes.** Views never hardcode colors, radii, spacing, opacities, materials, fonts, sizes or durations. All of them come from `@Environment(\.walkieTheme)`. To add a theme, add a `WalkieTheme` to `ThemeRegistry.all`. `uiScale` multiplies every metric. A Settings window only needs to bind to `UserPreferences`, and the overlay updates live.
+- **Transport.** `RoomSession` only talks to the `RoomTransport` protocol, and the tests use a mock. A different transport is a single new class plus one line in `AppCoordinator`.
+- **Auth.** `AuthProvider` produces the `AuthCredentials` sent with `join_room`. The server picks a verifier from `auth.provider`. A Google sign-in would be a `GoogleAuthProvider` on the client and a `GoogleAuthVerifier` on the server, with no change to the messaging engine.
+- **Storage and scale-out.** Handlers only use the async `RoomRepository` and the `hub.publish` interface. A Redis or Postgres repository plus a Redis pub/sub hub would let you run several relay instances.
+
+## Privacy
+
+Normal messages are never written anywhere. The relay keeps each one in memory for 2 minutes (`REPLY_WINDOW_MS`) so a teammate can reply to it, which turns it into a thread. After that, it's gone. Confirmations and threads live only in the relay's memory. They disappear when they're resolved or closed, when a room has been empty for 30 minutes, or when the relay restarts.
+
+## Wire protocol
+
+Every frame is `{"type": "...", "data": {...}}`, and timestamps are epoch milliseconds. IDs (`room_…`, `usr_…`, `msg_…`, `thr_…`) are opaque strings. `server/scripts/dump-frames.js` records a real session to `macos/Tests/WalkieKitTests/Fixtures/server-frames.jsonl`, and the Swift tests decode every frame in it. If you change the protocol, re-run the script.

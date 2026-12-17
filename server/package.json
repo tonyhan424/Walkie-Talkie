@@ -1,0 +1,17 @@
+{
+  "name": "walkie-talkie-relay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lightweight WebSocket relay for the Walkie-Talkie macOS overlay",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
