@@ -1,0 +1,178 @@
+name: CI & PR Coordination
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-tests:
+    name: Server Tests (Node)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  macos-tests:
+    name: macOS Tests (Swift)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: macos
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+
+  pr-coordination:
+    name: PR Overlap & Protocol Check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check overlapping PRs and protocol sync
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const prNumber = context.payload.pull_request.number;
+            const marker = '<!-- walkie-pr-coordination -->';
+
+            const currentFilesRaw = await github.paginate(github.rest.pulls.listFiles, {
+              owner,
+              repo,
+              pull_number: prNumber,
+              per_page: 100,
+            });
+            const currentFiles = new Set(currentFilesRaw.map((f) => f.filename));
+
+            // 1. Detect file overlaps with other open PRs targeting main
+            const openPRs = await github.paginate(github.rest.pulls.list, {
+              owner,
+              repo,
+              state: 'open',
+              base: 'main',
+              per_page: 100,
+            });
+
+            const overlaps = [];
+            for (const other of openPRs) {
+              if (other.number === prNumber) continue;
+              const otherFilesRaw = await github.paginate(github.rest.pulls.listFiles, {
+                owner,
+                repo,
+                pull_number: other.number,
+                per_page: 100,
+              });
+              const shared = otherFilesRaw
+                .map((f) => f.filename)
+                .filter((name) => currentFiles.has(name))
+                .sort();
+              if (shared.length > 0) {
+                overlaps.push({
+                  number: other.number,
+                  title: other.title,
+                  branch: other.head.ref,
+                  files: shared,
+                });
+              }
+            }
+
+            // 2. Check wire protocol symmetry
+            const serverProto = 'server/src/protocol.js';
+            const swiftProto = 'macos/Sources/WalkieKit/Core/Protocol.swift';
+            const fixture = 'macos/Tests/WalkieKitTests/Fixtures/server-frames.jsonl';
+
+            const touchedServerProto = currentFiles.has(serverProto);
+            const touchedSwiftProto = currentFiles.has(swiftProto);
+            const touchedFixture = currentFiles.has(fixture);
+
+            const protoNotes = [];
+            if (touchedServerProto && !touchedSwiftProto) {
+              protoNotes.push(`Changed \`${serverProto}\` without updating \`${swiftProto}\`.`);
+            }
+            if (touchedSwiftProto && !touchedServerProto) {
+              protoNotes.push(`Changed \`${swiftProto}\` without updating \`${serverProto}\`.`);
+            }
+            if ((touchedServerProto || touchedSwiftProto) && !touchedFixture) {
+              protoNotes.push(
+                `Protocol changed without updating \`${fixture}\`. If wire frames changed, run \`cd server && node scripts/dump-frames.js ../macos/Tests/WalkieKitTests/Fixtures/server-frames.jsonl\`.`
+              );
+            }
+
+            // 3. Find existing sticky comment (if any)
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: prNumber,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+
+            const hasWarnings = overlaps.length > 0 || protoNotes.length > 0;
+            if (!hasWarnings && !existing) {
+              core.info('No PR overlaps or protocol sync warnings.');
+              return;
+            }
+
+            const lines = [marker];
+            if (!hasWarnings) {
+              lines.push('### PR Coordination Check');
+              lines.push('');
+              lines.push('All previously reported file overlaps and protocol sync warnings are now resolved.');
+            } else {
+              lines.push('### PR Coordination Check');
+              if (overlaps.length > 0) {
+                lines.push('');
+                lines.push('**Overlapping open PRs detected** (coordinate merge order to avoid conflicts):');
+                for (const item of overlaps) {
+                  lines.push(`- **#${item.number}** (${item.title} — \`${item.branch}\`):`);
+                  for (const file of item.files) {
+                    lines.push(`  - \`${file}\``);
+                  }
+                }
+              }
+              if (protoNotes.length > 0) {
+                lines.push('');
+                lines.push('**Wire protocol reminder:**');
+                for (const note of protoNotes) {
+                  lines.push(`- ${note}`);
+                }
+              }
+            }
+
+            const body = lines.join('\n');
+            try {
+              if (existing) {
+                await github.rest.issues.updateComment({
+                  owner,
+                  repo,
+                  comment_id: existing.id,
+                  body,
+                });
+              } else {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: prNumber,
+                  body,
+                });
+              }
+            } catch (err) {
+              core.warning(`Could not post PR coordination comment: ${err.message}`);
+            }
