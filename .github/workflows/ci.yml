@@ -29,7 +29,9 @@ jobs:
 
   macos-tests:
     name: macOS Tests (Swift)
-    runs-on: macos-latest
+    # Intel on purpose: macos-latest is Apple silicon, and GitHub cancels the job
+    # after 15 minutes when that pool has no free machine.
+    runs-on: macos-26-intel
     defaults:
       run:
         working-directory: macos
