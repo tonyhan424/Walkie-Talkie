@@ -33,7 +33,7 @@ swift run WalkieTalkie                 # quickest way to try it
 ./scripts/make-app.sh && open build/WalkieTalkie.app
 # or open the package in Xcode:
 open Package.swift                     # pick the WalkieTalkie scheme, then Run
-swift test                             # 18 unit + wire-compatibility tests
+swift test                             # unit + wire-compatibility tests
 ```
 
 On first launch, a lobby card appears in the top-right corner. Enter your name, then click **Create room** and share the 6-character code, or type a code and click **Join**. The app remembers the room and rejoins it on the next launch. A menu-bar antenna icon gives you the room code, Locked-In mode, corner, theme, size, the mention sound, Leave and Quit.
@@ -46,13 +46,20 @@ cd server && node scripts/cli.js ABC234 Sam     # use your room code
 
 Type a line to broadcast it, or start it with `!` to send a Confirmation. Use `/r <messageId> text` to reply, `/c <messageId>` to confirm and `/x <threadId>` to close a thread. IDs show up in the terminal output. Two copies of the app on the same Mac share one anonymous identity, so to test with a second real client, use another Mac or another macOS user account.
 
+Or let two scripted teammates (Sam and Maya) walk you through replying and confirming. This uses its own relay, port and settings, so it does not touch your real room. Quit any running copy of the app first, because only one can own `⇧Tab`:
+
+```bash
+./scripts/demo.sh
+```
+
 ### Keys
 
 | Key | Action |
 | --- | --- |
-| `⇧Tab` (global) | Open the input bar. This remembers the app you were in. |
+| `⇧Tab` (global) | Answer what is on screen: **confirm** a pinned Confirmation, or **reply** to a message. With nothing showing, start a new message. Press it again to close the bar. It remembers the app you were in. |
 | `Enter` | Send, start the 10-second cooldown, close the bar and put focus back where you were typing |
-| `⌘Enter` | Send as a **Confirmation** (or turn on the seal button first) |
+| `Tab` | In a new message, turn **Confirmation** on or off (the circle in the input bar) |
+| `⌘Enter` | Send as a **Confirmation** without turning the circle on |
 | `Esc` | Clear the text, close the bar and put focus back |
 | `@` | Autocomplete a teammate's name (↑/↓ to move, Tab/Enter to pick) |
 | `⌥⇧Tab` (global) | Open or close History. This also turns off Locked-In mode. |
@@ -65,9 +72,12 @@ Note: a global `⇧Tab` hotkey takes over the normal "move focus back" shortcut 
 - **Click-through.** The panel keeps `ignoresMouseEvents = true` by default. Each interactive view reports its frame through a SwiftUI preference (`overlayRegion(_:)`). Global and local mouse monitors turn mouse handling on only while the pointer is over one of those frames. That same check drives hover, which pauses a pop's fade timer.
 - **Corners.** Drag the avatar cluster anywhere. When you let go, it snaps to the nearest corner of that screen's `visibleFrame`, which sits below the menu bar and clear of the Dock. Content always stacks from the corner toward the center: top corners grow downward, bottom corners grow upward.
 - **Icon state.** Up to 4 teammates are shown in full. With 5 or more, you see the 3 most recently active plus a `+N` circle. Teammates who have been idle for 5 minutes (system idle time, sampled every 20 seconds) appear dimmed and desaturated. Hover the cluster to see the History and **Truly Locked In** buttons. Locked-In mode hides the overlay but keeps the socket connected. To leave it, use the menu bar icon or `⌥⇧Tab`.
+- **Conversation pops.** Replying keeps the message on screen, with the input bar under it. Your reply and any answers join the same card (the last 4 lines). While you type, the countdown stops and other messages wait their turn. The teammate cluster steps aside while a message is showing.
+- **Input bar.** Long messages wrap and the bar grows downward (upward in the bottom corners), so you always see the whole message.
 - **One pop at a time.** A normal message fades after 6 seconds, with a shrinking bar. Hovering pauses the fade and shows **Reply**. A newer normal message replaces an older one, but never replaces an @mention aimed at you or a pinned Confirmation. Mentions and confirmations that arrive while another one is showing wait in a queue, so they're never lost. Mentions play a quiet "Tink" (you can turn this off). Everything else is silent.
-- **Confirmation.** It stays pinned with a **Confirm** button. Confirming sends a silent check back, and History shows who has confirmed and who is still pending. It clears once everyone confirms.
+- **Confirmation.** It stays pinned until you press `⇧Tab` or click the button. The card shows **Confirmed** for a moment, then goes away. Confirming sends a silent check back, and History shows who has confirmed and who is still pending. It clears once everyone confirms.
 - **Mini threads.** Replying to a pop turns that message into a thread in History. It stays until anyone clicks **Close**. The person who closes it gets a 3-second "Thread closed — Undo" bar. After that, the server deletes the thread for everyone and sends the room a fading "{Name} deleted thread" note.
+- **History order.** Messages still waiting for confirmation come first, newest at the top, followed by threads with the latest activity first. The window grows to a fixed height, then scrolls.
 - **Limits.** The 140-character cap and the 10-second cooldown are enforced in the UI (a live counter and a draining ring) and again on the server, which replies with `cooldown` / `too_long` errors.
 
 ## Architecture

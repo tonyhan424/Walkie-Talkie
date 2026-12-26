@@ -5,7 +5,10 @@ import Observation
 /// Swap `WebSocketRoomTransport` or `AnonymousAuthProvider` here and nothing else changes.
 @MainActor
 public final class AppCoordinator: NSObject, NSApplicationDelegate {
-    public let prefs = UserPreferences()
+    /// `WALKIE_DEFAULTS_SUITE` keeps a demo run's settings and identity apart from your own.
+    private let defaults = ProcessInfo.processInfo.environment["WALKIE_DEFAULTS_SUITE"]
+        .flatMap(UserDefaults.init(suiteName:)) ?? .standard
+    public private(set) lazy var prefs = UserPreferences(defaults: defaults)
     private var auth: AnonymousAuthProvider!
     private var transport: WebSocketRoomTransport!
     private var session: RoomSession!
@@ -20,7 +23,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         let prefs = self.prefs
-        auth = AnonymousAuthProvider()
+        auth = AnonymousAuthProvider(defaults: defaults)
         transport = WebSocketRoomTransport(url: { URL(string: prefs.serverURL) })
         session = RoomSession(transport: transport, auth: auth, fadeDuration: { prefs.fadeDuration })
         nudge = NudgePlayer(isEnabled: { prefs.soundNudgeEnabled })
@@ -54,7 +57,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     private func registerHotkeys() {
         hotkeys.unregisterAll()
-        if hotkeys.register(prefs.summonHotkey, handler: { [weak self] in self?.overlay.toggleInput() }) == nil {
+        if hotkeys.register(prefs.summonHotkey, handler: { [weak self] in self?.overlay.summon() }) == nil {
             NSLog("Walkie-Talkie: could not register summon hotkey \(prefs.summonHotkey.displayString)")
         }
         if hotkeys.register(prefs.historyHotkey, handler: { [weak self] in self?.overlay.toggleHistory() }) == nil {

@@ -33,6 +33,10 @@ public struct WalkieTheme: Identifiable {
         public var avatarStroke: Color
         public var overflowFill: Color
         public var shadow: Color
+        /// Text and icons drawn on top of `confirm`.
+        public var onConfirm = Color(white: 0.10)
+        /// Soft halo around the input bar while you type.
+        public var focusGlow = Color.clear
     }
 
     public struct Metrics {
@@ -62,6 +66,7 @@ public struct WalkieTheme: Identifiable {
         public var hairline: CGFloat
         public var shadowRadius: CGFloat
         public var suggestionRowHeight: CGFloat
+        public var focusGlowWidth: CGFloat = 3
     }
 
     public struct Typography {
@@ -136,6 +141,7 @@ public struct WalkieTheme: Identifiable {
         m.iconButtonSize *= factor
         m.shadowRadius *= factor
         m.suggestionRowHeight *= factor
+        m.focusGlowWidth *= factor
         t.metrics = m
         var ty = typography
         ty.bodySize *= factor
@@ -150,7 +156,7 @@ public struct WalkieTheme: Identifiable {
 // MARK: - Built-in themes
 
 public extension WalkieTheme {
-    /// Default: grounded, native macOS dark translucency. No neon, no badges.
+    /// Grounded, native macOS dark translucency. No neon, no badges.
     static let graphite = WalkieTheme(
         id: "graphite",
         name: "Graphite",
@@ -222,6 +228,46 @@ public extension WalkieTheme {
         materials: Materials(card: .hudWindow, blending: .behindWindow, forceDarkAppearance: true)
     )
 
+    /// Default: beige paper and ink. Green is the only accent: the countdown
+    /// and anything confirmed.
+    static let paper: WalkieTheme = {
+        let ink = Color(red: 0.16, green: 0.14, blue: 0.11)
+        let green = Color(red: 0.11, green: 0.50, blue: 0.30)
+        var t = WalkieTheme.graphite
+        t.id = "paper"
+        t.name = "Paper"
+        t.colors.cardFill = Color(red: 0.945, green: 0.910, blue: 0.839)
+        t.colors.cardStroke = ink.opacity(0.14)
+        t.colors.textPrimary = ink
+        t.colors.textSecondary = Color(red: 0.40, green: 0.36, blue: 0.29)
+        t.colors.textTertiary = Color(red: 0.47, green: 0.42, blue: 0.34)
+        t.colors.accent = ink
+        t.colors.mentionFill = .clear
+        t.colors.mentionStroke = ink.opacity(0.45)
+        t.colors.confirm = green
+        t.colors.onConfirm = .white
+        t.colors.danger = Color(red: 0.74, green: 0.22, blue: 0.16)
+        t.colors.timerTrack = .clear
+        t.colors.timerFill = green
+        t.colors.controlFill = ink.opacity(0.09)
+        t.colors.controlFillHover = ink.opacity(0.15)
+        t.colors.avatarStroke = t.colors.cardFill
+        t.colors.overflowFill = Color(red: 0.86, green: 0.81, blue: 0.71)
+        t.colors.shadow = Color(white: 0.0, opacity: 0.20)
+        t.colors.focusGlow = ink.opacity(0.14)
+        // Tall enough for a pinned message and the input bar above a full History.
+        t.metrics.canvasSize.height = 700
+        t.metrics.canvasPadding = 6
+        t.metrics.cardCornerRadius = 10
+        t.metrics.cardPadding = 14
+        t.metrics.rowSpacing = 8
+        t.metrics.inputWidth = t.metrics.popWidth
+        t.metrics.timerBarHeight = 3
+        t.metrics.hairline = 1
+        t.materials.forceDarkAppearance = false
+        return t
+    }()
+
     /// Denser variant: same palette, smaller footprint. Shows that layout can
     /// change purely through tokens.
     static let compact: WalkieTheme = {
@@ -235,10 +281,10 @@ public extension WalkieTheme {
 
 /// Lookup for themes by id. Add new themes here; nothing else changes.
 public enum ThemeRegistry {
-    public static let all: [WalkieTheme] = [.graphite, .compact]
+    public static let all: [WalkieTheme] = [.paper, .graphite, .compact]
 
     public static func theme(id: String, scale: Double = 1) -> WalkieTheme {
-        let base = all.first { $0.id == id } ?? .graphite
+        let base = all.first { $0.id == id } ?? .paper
         return base.scaled(by: CGFloat(scale))
     }
 }
@@ -246,7 +292,7 @@ public enum ThemeRegistry {
 // MARK: - Environment
 
 private struct WalkieThemeKey: EnvironmentKey {
-    static let defaultValue: WalkieTheme = .graphite
+    static let defaultValue: WalkieTheme = .paper
 }
 
 public extension EnvironmentValues {

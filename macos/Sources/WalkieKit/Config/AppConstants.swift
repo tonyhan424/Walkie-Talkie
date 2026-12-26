@@ -9,6 +9,12 @@ public enum AppConstants {
     public static let defaultSendCooldown: TimeInterval = 10
     /// How long a normal pop stays before fading out.
     public static let defaultFadeDuration: TimeInterval = 6
+    /// How long a card shows "Confirmed" before it goes away.
+    public static let confirmedPopHold: TimeInterval = 0.8
+    /// Most recent conversation lines shown in a pop; History has the rest.
+    public static let maxPopLines = 4
+    /// The input bar's character counter appears at this many characters left.
+    public static let charCounterThreshold = 20
     /// How long the "Thread closed — Undo" bar stays before the close is committed.
     public static let threadUndoWindow: TimeInterval = 3
     /// Inactivity before a teammate is shown dimmed.

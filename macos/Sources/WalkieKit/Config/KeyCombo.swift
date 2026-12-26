@@ -40,12 +40,25 @@ public struct KeyCombo: Codable, Hashable, Sendable {
         if modifiers.contains(.option) { s += "⌥" }
         if modifiers.contains(.shift) { s += "⇧" }
         if modifiers.contains(.command) { s += "⌘" }
+        return s + keyName
+    }
+
+    /// Spelled-out label for buttons, e.g. "Shift + Tab".
+    public var spelledOut: String {
+        var parts: [String] = []
+        if modifiers.contains(.control) { parts.append("Control") }
+        if modifiers.contains(.option) { parts.append("Option") }
+        if modifiers.contains(.shift) { parts.append("Shift") }
+        if modifiers.contains(.command) { parts.append("Command") }
+        return (parts + [keyName]).joined(separator: " + ")
+    }
+
+    private var keyName: String {
         switch keyCode {
-        case Key.tab: s += "Tab"
-        case Key.h: s += "H"
-        case Key.l: s += "L"
-        default: s += "Key\(keyCode)"
+        case Key.tab: return "Tab"
+        case Key.h: return "H"
+        case Key.l: return "L"
+        default: return "Key\(keyCode)"
         }
-        return s
     }
 }

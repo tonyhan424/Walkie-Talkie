@@ -28,7 +28,7 @@ final class RoomSessionTests: XCTestCase {
 
     override func setUp() async throws {
         transport = MockTransport()
-        session = RoomSession(transport: transport, auth: StubAuth(), fadeDuration: { 0.2 }, undoWindow: 0.2)
+        session = RoomSession(transport: transport, auth: StubAuth(), fadeDuration: { 0.2 }, undoWindow: 0.2, confirmedHold: 0.2)
         session.connect()
         let me = Member(userId: "me", displayName: "Me")
         let ben = Member(userId: "ben", displayName: "Ben")
@@ -71,9 +71,74 @@ final class RoomSessionTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(session.activePop?.id, "c1")
         XCTAssertEqual(session.confirmations.count, 1)
+        XCTAssertEqual(session.summonAction, .confirm("c1"))
         session.confirm("c1")
-        XCTAssertNil(session.activePop)
         XCTAssertEqual(transport.sent.last, .confirmMessage(messageId: "c1"))
+
+        // The card says "Confirmed" for a moment, even if the relay resolves it first.
+        transport.deliver(.confirmationResolved("c1"))
+        XCTAssertEqual(session.activePop?.id, "c1")
+        XCTAssertEqual(session.confirmedPopId, "c1")
+        XCTAssertEqual(session.summonAction, .ignore)
+        // A message landing in that moment waits its turn instead of being dropped.
+        transport.deliver(.message(message("m3")))
+        try await Task.sleep(for: .milliseconds(280))
+        XCTAssertNil(session.confirmedPopId)
+        XCTAssertEqual(session.activePop?.id, "m3")
+    }
+
+    func testSummonComposesRepliesOrConfirms() async {
+        XCTAssertEqual(session.summonAction, .compose)
+        transport.deliver(.message(message("s1", kind: .system)))
+        XCTAssertEqual(session.summonAction, .compose, "system notes cannot be replied to")
+        let m = message("m1")
+        transport.deliver(.message(m))
+        XCTAssertEqual(session.summonAction, .reply(.message(m)))
+        session.isSuppressed = true
+        XCTAssertEqual(session.summonAction, .compose, "locked in: nothing visible to answer")
+    }
+
+    func testReplyHoldsThePopAndGrowsTheConversation() async throws {
+        let m = message("m1")
+        transport.deliver(.message(m))
+        session.beginReply(to: .message(m))
+        transport.deliver(.message(message("m2")))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(session.activePop?.id, "m1", "no fade and no swap while replying")
+
+        XCTAssertEqual(session.send("yep", replyTo: .message(m)), .sent)
+        session.endReply(sent: true)
+        let mine = ThreadReply(id: "r1", senderId: "me", senderName: "Me", text: "yep")
+        let ben = ThreadReply(id: "r2", senderId: "ben", senderName: "Ben", text: "great")
+        var thread = MiniThread(id: "t1", roomId: "room_1", root: m, replies: [mine], createdBy: "me")
+        transport.deliver(.threadUpdated(ThreadChange(thread: thread, reason: .created, reply: mine)))
+        XCTAssertEqual(session.activePop?.id, "m1", "same card, so it grows in place")
+        XCTAssertEqual(session.activePop?.lines.map(\.text), ["hi", "yep"])
+
+        thread.replies.append(ben)
+        transport.deliver(.threadUpdated(ThreadChange(thread: thread, reason: .reply, reply: ben)))
+        XCTAssertEqual(session.activePop?.lines.map(\.text), ["hi", "yep", "great"])
+        XCTAssertEqual(session.summonAction, .reply(.thread(id: "t1", root: m)))
+
+        try await Task.sleep(for: .milliseconds(280))
+        XCTAssertEqual(session.activePop?.id, "m2", "the message that waited shows next")
+    }
+
+    func testCancelledReplyLetsThePopFade() async throws {
+        let m = message("m1")
+        transport.deliver(.message(m))
+        session.beginReply(to: .message(m))
+        session.endReply(sent: false)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(session.activePop)
+    }
+
+    func testOwnReplyDoesNotReopenAFadedPop() async {
+        let mine = ThreadReply(id: "r1", senderId: "me", senderName: "Me", text: "yep")
+        let thread = MiniThread(id: "t1", roomId: "room_1", root: message("m1"), replies: [mine], createdBy: "me")
+        transport.deliver(.threadUpdated(ThreadChange(thread: thread, reason: .created, reply: mine)))
+        XCTAssertNil(session.activePop)
+        XCTAssertEqual(session.visibleThreads.count, 1)
     }
 
     func testCloseThreadWithUndoAndCommit() async throws {
@@ -92,6 +157,24 @@ final class RoomSessionTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertTrue(transport.sent.contains(.closeThread(threadId: "t1")))
         XCTAssertTrue(session.threads.isEmpty)
+    }
+
+    func testHistoryListsNewestFirst() async {
+        func at(_ s: Double) -> Date { Date(timeIntervalSince1970: s) }
+        for (id, s) in [("c1", 10.0), ("c3", 30), ("c2", 20)] {
+            var m = message(id, kind: .confirmation)
+            m.sentAt = at(s)
+            transport.deliver(.message(m))
+        }
+        XCTAssertEqual(session.pendingConfirmations.map(\.id), ["c3", "c2", "c1"])
+
+        // An old thread with a fresh reply comes before a newer, quiet one.
+        let reply = ThreadReply(id: "r1", senderId: "ben", senderName: "Ben", text: "yo", sentAt: at(99))
+        let old = MiniThread(id: "old", roomId: "room_1", root: message("m1"), replies: [reply], createdAt: at(1), createdBy: "ben")
+        let quiet = MiniThread(id: "quiet", roomId: "room_1", root: message("m2"), createdAt: at(50), createdBy: "ben")
+        transport.deliver(.threadUpdated(ThreadChange(thread: quiet, reason: .created, reply: nil)))
+        transport.deliver(.threadUpdated(ThreadChange(thread: old, reason: .reply, reply: reply)))
+        XCTAssertEqual(session.visibleThreads.map(\.id), ["old", "quiet"])
     }
 
     func testClusterCollapsesAfterFourTeammates() async {

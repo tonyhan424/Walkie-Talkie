@@ -48,7 +48,7 @@ public final class UserPreferences {
         fadeDuration = (defaults.object(forKey: Key.fadeDuration.rawValue) as? Double) ?? AppConstants.defaultFadeDuration
         idleTimeout = (defaults.object(forKey: Key.idleTimeout.rawValue) as? Double) ?? AppConstants.defaultIdleTimeout
         soundNudgeEnabled = (defaults.object(forKey: Key.soundNudgeEnabled.rawValue) as? Bool) ?? true
-        activeThemeID = defaults.string(forKey: Key.activeThemeID.rawValue) ?? "graphite"
+        activeThemeID = defaults.string(forKey: Key.activeThemeID.rawValue) ?? WalkieTheme.paper.id
         uiScale = min(1.5, max(0.75, (defaults.object(forKey: Key.uiScale.rawValue) as? Double) ?? 1.0))
         serverURL = defaults.string(forKey: Key.serverURL.rawValue) ?? AppConstants.defaultServerURL
         displayName = defaults.string(forKey: Key.displayName.rawValue) ?? NSFullUserName().components(separatedBy: " ").first ?? ""

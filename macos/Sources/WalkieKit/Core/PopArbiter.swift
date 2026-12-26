@@ -16,7 +16,8 @@ public struct ActivePop: Identifiable, Equatable, Sendable {
     public enum Content: Equatable, Sendable {
         case message(ChatMessage)
         case confirmation(PendingConfirmation)
-        case threadReply(threadId: ThreadID, root: ChatMessage, reply: ThreadReply)
+        /// A message plus its replies, shown as one growing conversation.
+        case thread(MiniThread)
     }
 
     public let id: String
@@ -42,7 +43,7 @@ public struct ActivePop: Identifiable, Equatable, Sendable {
         switch content {
         case .message(let m): return m.senderName
         case .confirmation(let c): return c.message.senderName
-        case .threadReply(_, _, let r): return r.senderName
+        case .thread(let t): return t.replies.last?.senderName ?? t.root.senderName
         }
     }
 
@@ -50,7 +51,7 @@ public struct ActivePop: Identifiable, Equatable, Sendable {
         switch content {
         case .message(let m): return m.text
         case .confirmation(let c): return c.message.text
-        case .threadReply(_, _, let r): return r.text
+        case .thread(let t): return t.replies.last?.text ?? t.root.text
         }
     }
 
@@ -59,8 +60,33 @@ public struct ActivePop: Identifiable, Equatable, Sendable {
         switch content {
         case .message(let m): return m.kind == .system ? nil : .message(m)
         case .confirmation(let c): return .message(c.message)
-        case .threadReply(let id, let root, _): return .thread(id: id, root: root)
+        case .thread(let t): return .thread(id: t.id, root: t.root)
         }
+    }
+
+    /// One row of the conversation shown in the card.
+    public struct Line: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let senderId: UserID
+        public let senderName: String
+        public let text: String
+    }
+
+    /// The conversation, oldest first.
+    public var lines: [Line] {
+        func line(_ m: ChatMessage) -> Line { Line(id: m.id, senderId: m.senderId, senderName: m.senderName, text: m.text) }
+        switch content {
+        case .message(let m): return [line(m)]
+        case .confirmation(let c): return [line(c.message)]
+        case .thread(let t):
+            return [line(t.root)] + t.replies.map { Line(id: $0.id, senderId: $0.senderId, senderName: $0.senderName, text: $0.text) }
+        }
+    }
+
+    /// A conversation shares its root message's id, so a reply grows the card
+    /// already on screen. Confirmations keep their own pinned card.
+    static func conversationId(root: ChatMessage) -> String {
+        root.kind == .confirmation ? "thread:" + root.id : root.id
     }
 
     // Factories
@@ -74,8 +100,8 @@ public struct ActivePop: Identifiable, Equatable, Sendable {
         ActivePop(id: c.id, content: .confirmation(c), priority: .confirmation)
     }
 
-    public static func forThreadReply(thread: MiniThread, reply: ThreadReply) -> ActivePop {
-        ActivePop(id: reply.id, content: .threadReply(threadId: thread.id, root: thread.root, reply: reply), priority: .ambient)
+    public static func forThread(_ thread: MiniThread) -> ActivePop {
+        ActivePop(id: conversationId(root: thread.root), content: .thread(thread), priority: .ambient)
     }
 }
 
@@ -83,7 +109,8 @@ public struct ActivePop: Identifiable, Equatable, Sendable {
 /// - an ambient pop replaces another ambient pop;
 /// - an ambient pop is dropped while a mention or confirmation is showing;
 /// - mentions and confirmations that arrive while a protected pop is showing
-///   wait in a FIFO queue so they are never lost.
+///   wait in a FIFO queue so they are never lost;
+/// - while the visible pop is held (you are replying to it), everything waits.
 public struct PopArbiter: Equatable, Sendable {
     public private(set) var current: ActivePop?
     public private(set) var queue: [ActivePop] = []
@@ -92,18 +119,37 @@ public struct PopArbiter: Equatable, Sendable {
 
     /// Returns true when the visible pop changed.
     @discardableResult
-    public mutating func offer(_ pop: ActivePop) -> Bool {
-        if current?.id == pop.id || queue.contains(where: { $0.id == pop.id }) { return false }
+    public mutating func offer(_ pop: ActivePop, holding: Bool = false) -> Bool {
+        if contains(id: pop.id) { return update(pop) }
         guard let shown = current else {
             current = pop
             return true
         }
-        if shown.isProtected {
-            if pop.isProtected { queue.append(pop) }
+        if shown.isProtected || holding {
+            if pop.isProtected || holding { queue.append(pop) }
             return false
         }
         current = pop
         return true
+    }
+
+    public func contains(id: String) -> Bool {
+        current?.id == id || queue.contains { $0.id == id }
+    }
+
+    /// Replace the content of a pop that is already showing or queued, keeping
+    /// its place and priority. Returns true when the visible pop changed.
+    @discardableResult
+    public mutating func update(_ pop: ActivePop) -> Bool {
+        if let shown = current, shown.id == pop.id {
+            guard shown.content != pop.content else { return false }
+            current = ActivePop(id: pop.id, content: pop.content, priority: max(shown.priority, pop.priority))
+            return true
+        }
+        if let i = queue.firstIndex(where: { $0.id == pop.id }) {
+            queue[i] = ActivePop(id: pop.id, content: pop.content, priority: max(queue[i].priority, pop.priority))
+        }
+        return false
     }
 
     /// Dismiss the visible pop and promote the next queued one. Returns true if anything changed.
