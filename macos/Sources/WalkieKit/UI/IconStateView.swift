@@ -95,7 +95,7 @@ struct IconStateView: View {
 
     private func waitingPill(code: String) -> some View {
         HStack(spacing: theme.metrics.rowSpacing) {
-            Image(systemName: "antenna.radiowaves.left.and.right")
+            Image(nsImage: WalkieIcon.image)
             Text(code).font(theme.typography.monoCaption)
         }
         .font(theme.typography.caption)

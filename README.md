@@ -36,7 +36,7 @@ open Package.swift                     # pick the WalkieTalkie scheme, then Run
 swift test                             # unit + wire-compatibility tests
 ```
 
-On first launch, a lobby card appears in the top-right corner. Enter your name, then click **Create room** and share the 6-character code, or type a code and click **Join**. The app remembers the room and rejoins it on the next launch. A menu-bar antenna icon gives you the room code, Locked-In mode, corner, theme, size, the mention sound, Leave and Quit.
+On first launch, a lobby card appears in the top-right corner. Enter your name, then click **Create room** and share the 6-character code, or type a code and click **Join**. The app remembers the room and rejoins it on the next launch. A walkie-talkie icon in the menu bar gives you the room code, Locked-In mode, corner, theme, size, the mention sound, Leave and Quit.
 
 To try it by yourself, open a terminal as a second teammate:
 
