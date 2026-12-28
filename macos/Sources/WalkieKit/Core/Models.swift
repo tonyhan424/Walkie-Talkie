@@ -52,9 +52,11 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     public var text: String
     public var mentions: [UserID]
     public var sentAt: Date
+    /// Set when this is a confirmation sent inside a thread; its id is then the reply's id.
+    public var threadId: ThreadID?
 
     public init(id: MessageID, roomId: RoomID, kind: MessageKind, senderId: UserID, senderName: String,
-                text: String, mentions: [UserID] = [], sentAt: Date = Date()) {
+                text: String, mentions: [UserID] = [], sentAt: Date = Date(), threadId: ThreadID? = nil) {
         self.id = id
         self.roomId = roomId
         self.kind = kind
@@ -63,6 +65,7 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         self.text = text
         self.mentions = mentions
         self.sentAt = sentAt
+        self.threadId = threadId
     }
 }
 
@@ -95,13 +98,17 @@ public struct ThreadReply: Codable, Identifiable, Hashable, Sendable {
     public var senderName: String
     public var text: String
     public var sentAt: Date
+    /// True when the reply was sent as a confirmation. Absent on ordinary replies.
+    public var requiresConfirmation: Bool?
 
-    public init(id: String, senderId: UserID, senderName: String, text: String, sentAt: Date = Date()) {
+    public init(id: String, senderId: UserID, senderName: String, text: String, sentAt: Date = Date(),
+                requiresConfirmation: Bool? = nil) {
         self.id = id
         self.senderId = senderId
         self.senderName = senderName
         self.text = text
         self.sentAt = sentAt
+        self.requiresConfirmation = requiresConfirmation
     }
 }
 

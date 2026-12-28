@@ -40,6 +40,8 @@ const hi = b.inbox.find((f) => f.type === 'message').data.message;
 b.send('reply_thread', { messageId: hi.id, text: 'yo' });
 await sleep(80);
 const thread = a.inbox.find((f) => f.type === 'thread_updated').data.thread;
+a.send('reply_thread', { threadId: thread.id, text: 'all good?', requiresConfirmation: true });
+await sleep(50);
 a.send('close_thread', { threadId: thread.id });
 await sleep(50);
 b.send('presence_update', { state: 'idle' });

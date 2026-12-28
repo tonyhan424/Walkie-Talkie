@@ -123,6 +123,31 @@ final class RoomSessionTests: XCTestCase {
         XCTAssertEqual(session.activePop?.id, "m2", "the message that waited shows next")
     }
 
+    func testConfirmationInAThreadPinsWithItsContext() async {
+        let root = message("m1")
+        let ask = ThreadReply(id: "r1", senderId: "ben", senderName: "Ben", text: "ok?", requiresConfirmation: true)
+        let thread = MiniThread(id: "t1", roomId: "room_1", root: root, replies: [ask], createdBy: "ben")
+        transport.deliver(.threadUpdated(ThreadChange(thread: thread, reason: .created, reply: ask)))
+        XCTAssertNil(session.activePop, "the pinned card comes with the confirmation itself")
+        transport.deliver(.message(ChatMessage(id: "r1", roomId: "room_1", kind: .confirmation, senderId: "ben",
+                                               senderName: "Ben", text: "ok?", threadId: "t1")))
+        XCTAssertEqual(session.activePop?.lines.map(\.text), ["hi", "ok?"])
+        XCTAssertEqual(session.activePop?.replyTarget, .thread(id: "t1", root: root))
+        XCTAssertEqual(session.summonAction, .confirm("r1"))
+
+        transport.deliver(.threadClosed(threadId: "t1", closedBy: "ben"))
+        XCTAssertEqual(session.summonAction, .confirm("r1"), "closing the thread keeps the ask")
+        XCTAssertEqual(session.activePop?.lines.map(\.text), ["ok?"])
+    }
+
+    func testReplyCanAskForConfirmation() async {
+        session.send("ok?", requiresConfirmation: true, replyTo: .thread(id: "t1", root: message("m1")))
+        guard case let .replyThread(_, threadId, _, text, confirm)? = transport.sent.last else { return XCTFail() }
+        XCTAssertEqual(threadId, "t1")
+        XCTAssertEqual(text, "ok?")
+        XCTAssertTrue(confirm)
+    }
+
     func testCancelledReplyLetsThePopFade() async throws {
         let m = message("m1")
         transport.deliver(.message(m))

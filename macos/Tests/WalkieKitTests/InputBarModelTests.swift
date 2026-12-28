@@ -3,7 +3,7 @@ import XCTest
 
 @MainActor
 final class InputBarModelTests: XCTestCase {
-    func testConfirmationTogglesForNewMessagesOnly() async {
+    func testConfirmationTogglesForMessagesAndReplies() async {
         let input = InputBarModel()
         input.prepare(reply: nil, maxChars: 140, members: [])
         input.toggleConfirmation()
@@ -14,7 +14,9 @@ final class InputBarModelTests: XCTestCase {
         let m = ChatMessage(id: "m1", roomId: "r", kind: .normal, senderId: "ben", senderName: "Ben", text: "hi")
         input.prepare(reply: .message(m), maxChars: 140, members: [])
         input.toggleConfirmation()
-        XCTAssertFalse(input.requiresConfirmation)
+        XCTAssertTrue(input.requiresConfirmation)
+        input.prepare(reply: nil, maxChars: 140, members: [])
+        XCTAssertFalse(input.requiresConfirmation, "a different target starts fresh")
     }
 
     func testCapTrimsWhatWasAddedNotTheEndOfTheMessage() async {

@@ -9,10 +9,12 @@
  * @typedef {{ userId: string, displayName: string, presence: 'active'|'idle',
  *             lastActiveAt: number, joinedAt: number }} Member
  * @typedef {{ id: string, roomId: string, kind: string, senderId: string,
- *             senderName: string, text: string, mentions: string[], sentAt: number }} Message
+ *             senderName: string, text: string, mentions: string[], sentAt: number,
+ *             threadId?: string }} Message
  * @typedef {{ message: Message, expectedUserIds: string[], confirmedUserIds: string[],
  *             createdAt: number, expiresAt: number }} Confirmation
- * @typedef {{ id: string, senderId: string, senderName: string, text: string, sentAt: number }} ThreadReply
+ * @typedef {{ id: string, senderId: string, senderName: string, text: string, sentAt: number,
+ *             requiresConfirmation?: boolean }} ThreadReply
  * @typedef {{ id: string, roomId: string, root: Message, replies: ThreadReply[],
  *             createdAt: number, createdBy: string }} Thread
  *

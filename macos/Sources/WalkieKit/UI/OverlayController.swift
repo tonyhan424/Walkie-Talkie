@@ -245,7 +245,7 @@ public final class OverlayController {
     private func submit(asConfirmation: Bool) {
         let input = ui.input
         let outcome = session.send(input.text,
-                                   requiresConfirmation: asConfirmation && input.replyTarget == nil,
+                                   requiresConfirmation: asConfirmation,
                                    replyTo: input.replyTarget)
         switch outcome {
         case .sent:

@@ -207,9 +207,11 @@ public final class RoomSession {
             transport.send(.sendMessage(clientMessageId: clientId, text: text,
                                         requiresConfirmation: requiresConfirmation, mentions: mentions))
         case .message(let m)?:
-            transport.send(.replyThread(clientMessageId: clientId, threadId: nil, messageId: m.id, text: text))
+            transport.send(.replyThread(clientMessageId: clientId, threadId: nil, messageId: m.id, text: text,
+                                        requiresConfirmation: requiresConfirmation))
         case .thread(let id, _)?:
-            transport.send(.replyThread(clientMessageId: clientId, threadId: id, messageId: nil, text: text))
+            transport.send(.replyThread(clientMessageId: clientId, threadId: id, messageId: nil, text: text,
+                                        requiresConfirmation: requiresConfirmation))
         }
         if let id = selfId { touch(id) }
         return .sent
@@ -404,9 +406,11 @@ public final class RoomSession {
             upsert(change.thread)
             if let reply = change.reply, change.thread.id != pendingClose?.threadId {
                 let pop = ActivePop.forThread(change.thread)
-                if reply.senderId != selfId {
+                if reply.senderId != selfId, reply.requiresConfirmation != true {
                     offer(pop)
-                } else if pops.update(pop) { // your own reply only joins a card that is already up
+                } else if pops.update(pop) {
+                    // Your own reply only joins a card that is already up. So does a
+                    // confirmation: its own pinned card arrives right after this.
                     popChanged()
                 }
             }
@@ -414,7 +418,14 @@ public final class RoomSession {
             threads.removeAll { $0.id == threadId }
             if pendingClose?.threadId == threadId { undoCloseThread() }
             for pop in [pops.current].compactMap({ $0 }) + pops.queue {
-                if case .thread(let t) = pop.content, t.id == threadId, pops.remove(id: pop.id) { popChanged() }
+                switch pop.content {
+                case .thread(let t) where t.id == threadId:
+                    if pops.remove(id: pop.id) { popChanged() }
+                case .confirmation(let c) where pop.thread?.id == threadId:
+                    pops.update(.forConfirmation(c)) // still needs an answer, just without the thread
+                default:
+                    break
+                }
             }
         case .heartbeatAck, .unknown:
             break
@@ -438,7 +449,7 @@ public final class RoomSession {
         joinIntent?.create = false
         if isNewRoom { resetPops() }
         for c in snap.confirmations where c.awaitsConfirmation(from: snap.selfMember.userId) {
-            offer(.forConfirmation(c))
+            offer(confirmationPop(c))
         }
         if localPresence == .idle { transport.send(.presenceUpdate(.idle)) }
     }
@@ -451,12 +462,16 @@ public final class RoomSession {
             if confirmation(m.id) == nil { confirmations.append(c) }
             if m.senderId != selfId {
                 if let selfId, m.mentions.contains(selfId) { onMention?() }
-                offer(.forConfirmation(confirmation(m.id) ?? c))
+                offer(confirmationPop(confirmation(m.id) ?? c))
             }
         case .normal, .system, .threadReply:
             guard m.senderId != selfId || m.kind == .system else { return }
             offer(.forMessage(m, selfId: selfId))
         }
+    }
+
+    private func confirmationPop(_ c: PendingConfirmation) -> ActivePop {
+        .forConfirmation(c, thread: threads.first { $0.id == c.message.threadId })
     }
 
     private func upsert(_ c: PendingConfirmation) {

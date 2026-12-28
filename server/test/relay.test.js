@@ -173,6 +173,38 @@ test('reply promotes a message into a thread; close deletes it and broadcasts a 
   [a, b, c, d].forEach((x) => x.close());
 });
 
+test('a thread reply can ask for confirmation', async () => {
+  const { clients: [a, b, c] } = await room('A', 'B', 'C');
+  a.send('send_message', { text: 'release today?' });
+  const root = (await b.next('message')).data.message;
+  await c.next('message');
+  b.send('reply_thread', { messageId: root.id, text: 'freeze main?', requiresConfirmation: true });
+
+  const { thread, reply } = (await a.next('thread_updated')).data;
+  assert.equal(reply.requiresConfirmation, true);
+  const ask = (await a.next('message')).data.message;
+  assert.equal(ask.kind, 'confirmation');
+  assert.equal(ask.id, reply.id);
+  assert.equal(ask.threadId, thread.id);
+  assert.equal((await b.next('send_ack')).data.message.id, reply.id);
+  await b.nothing('message');
+
+  // Answering the confirmation stays in the same thread.
+  c.send('reply_thread', { messageId: ask.id, text: 'why?' });
+  const next = (await a.next('thread_updated')).data;
+  assert.equal(next.thread.id, thread.id);
+  assert.equal(next.thread.replies.length, 2);
+  assert.equal(next.reply.requiresConfirmation, undefined);
+
+  // Closing the thread does not cancel the ask.
+  a.send('close_thread', { threadId: thread.id });
+  await a.next('thread_closed');
+  a.send('confirm_message', { messageId: ask.id });
+  c.send('confirm_message', { messageId: ask.id });
+  assert.equal((await b.next('confirmation_resolved')).data.messageId, ask.id);
+  [a, b, c].forEach((x) => x.close());
+});
+
 test('presence updates fan out and leaving notifies the room', async () => {
   const { clients: [a, b] } = await room('A', 'B');
   b.send('presence_update', { state: 'idle' });

@@ -41,12 +41,14 @@ public final class InputBarModel {
     public var hasSuggestions: Bool { !suggestions.isEmpty }
 
     public func prepare(reply: ReplyTarget?, maxChars: Int, members: [Member]) {
-        if reply != replyTarget { text = "" }
+        if reply != replyTarget {
+            text = ""
+            requiresConfirmation = false
+        }
         replyTarget = reply
         self.maxChars = maxChars
         self.members = members
         feedback = nil
-        if reply != nil { requiresConfirmation = false }
         refreshSuggestions()
         focusRequest += 1
     }
@@ -69,11 +71,7 @@ public final class InputBarModel {
         return prefix + added.prefix(max - old.count) + tail
     }
 
-    /// Replies cannot be confirmations, so this only applies to new messages.
-    public func toggleConfirmation() {
-        guard replyTarget == nil else { return }
-        requiresConfirmation.toggle()
-    }
+    public func toggleConfirmation() { requiresConfirmation.toggle() }
 
     public func moveSelection(_ delta: Int) {
         guard !suggestions.isEmpty else { return }

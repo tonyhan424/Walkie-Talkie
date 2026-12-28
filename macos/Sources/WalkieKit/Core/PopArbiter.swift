@@ -23,11 +23,14 @@ public struct ActivePop: Identifiable, Equatable, Sendable {
     public let id: String
     public let content: Content
     public let priority: PopPriority
+    /// The thread a confirmation was sent in, shown above it for context.
+    public let thread: MiniThread?
 
-    public init(id: String, content: Content, priority: PopPriority) {
+    public init(id: String, content: Content, priority: PopPriority, thread: MiniThread? = nil) {
         self.id = id
         self.content = content
         self.priority = priority
+        self.thread = thread
     }
 
     /// Pinned pops (confirmations) never fade on their own.
@@ -59,7 +62,7 @@ public struct ActivePop: Identifiable, Equatable, Sendable {
     public var replyTarget: ReplyTarget? {
         switch content {
         case .message(let m): return m.kind == .system ? nil : .message(m)
-        case .confirmation(let c): return .message(c.message)
+        case .confirmation(let c): return thread.map { .thread(id: $0.id, root: $0.root) } ?? .message(c.message)
         case .thread(let t): return .thread(id: t.id, root: t.root)
         }
     }
@@ -75,11 +78,13 @@ public struct ActivePop: Identifiable, Equatable, Sendable {
     /// The conversation, oldest first.
     public var lines: [Line] {
         func line(_ m: ChatMessage) -> Line { Line(id: m.id, senderId: m.senderId, senderName: m.senderName, text: m.text) }
+        func line(_ r: ThreadReply) -> Line { Line(id: r.id, senderId: r.senderId, senderName: r.senderName, text: r.text) }
         switch content {
         case .message(let m): return [line(m)]
-        case .confirmation(let c): return [line(c.message)]
-        case .thread(let t):
-            return [line(t.root)] + t.replies.map { Line(id: $0.id, senderId: $0.senderId, senderName: $0.senderName, text: $0.text) }
+        case .confirmation(let c):
+            let earlier = thread.map { t in [line(t.root)] + t.replies.prefix { $0.id != c.id }.map(line) } ?? []
+            return earlier + [line(c.message)]
+        case .thread(let t): return [line(t.root)] + t.replies.map(line)
         }
     }
 
@@ -96,8 +101,8 @@ public struct ActivePop: Identifiable, Equatable, Sendable {
         return ActivePop(id: m.id, content: .message(m), priority: mentioned ? .mention : .ambient)
     }
 
-    public static func forConfirmation(_ c: PendingConfirmation) -> ActivePop {
-        ActivePop(id: c.id, content: .confirmation(c), priority: .confirmation)
+    public static func forConfirmation(_ c: PendingConfirmation, thread: MiniThread? = nil) -> ActivePop {
+        ActivePop(id: c.id, content: .confirmation(c), priority: .confirmation, thread: thread)
     }
 
     public static func forThread(_ thread: MiniThread) -> ActivePop {
@@ -142,12 +147,12 @@ public struct PopArbiter: Equatable, Sendable {
     @discardableResult
     public mutating func update(_ pop: ActivePop) -> Bool {
         if let shown = current, shown.id == pop.id {
-            guard shown.content != pop.content else { return false }
-            current = ActivePop(id: pop.id, content: pop.content, priority: max(shown.priority, pop.priority))
+            guard shown.content != pop.content || shown.thread != pop.thread else { return false }
+            current = ActivePop(id: pop.id, content: pop.content, priority: max(shown.priority, pop.priority), thread: pop.thread)
             return true
         }
         if let i = queue.firstIndex(where: { $0.id == pop.id }) {
-            queue[i] = ActivePop(id: pop.id, content: pop.content, priority: max(queue[i].priority, pop.priority))
+            queue[i] = ActivePop(id: pop.id, content: pop.content, priority: max(queue[i].priority, pop.priority), thread: pop.thread)
         }
         return false
     }

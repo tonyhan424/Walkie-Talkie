@@ -41,7 +41,7 @@ public enum ClientEvent: Sendable, Equatable {
     case presenceUpdate(Presence)
     case sendMessage(clientMessageId: String, text: String, requiresConfirmation: Bool, mentions: [UserID])
     case confirmMessage(messageId: MessageID)
-    case replyThread(clientMessageId: String, threadId: ThreadID?, messageId: MessageID?, text: String)
+    case replyThread(clientMessageId: String, threadId: ThreadID?, messageId: MessageID?, text: String, requiresConfirmation: Bool)
     case closeThread(threadId: ThreadID)
     case heartbeat
 
@@ -74,6 +74,7 @@ extension ClientEvent: Encodable {
     private struct ConfirmData: Encodable { let messageId: MessageID }
     private struct ReplyData: Encodable {
         let clientMessageId: String; let threadId: ThreadID?; let messageId: MessageID?; let text: String
+        let requiresConfirmation: Bool
     }
     private struct CloseData: Encodable { let threadId: ThreadID }
     private struct Empty: Encodable {}
@@ -92,8 +93,9 @@ extension ClientEvent: Encodable {
             try c.encode(SendData(clientMessageId: cid, text: text, requiresConfirmation: confirm, mentions: mentions), forKey: .data)
         case let .confirmMessage(id):
             try c.encode(ConfirmData(messageId: id), forKey: .data)
-        case let .replyThread(cid, threadId, messageId, text):
-            try c.encode(ReplyData(clientMessageId: cid, threadId: threadId, messageId: messageId, text: text), forKey: .data)
+        case let .replyThread(cid, threadId, messageId, text, confirm):
+            try c.encode(ReplyData(clientMessageId: cid, threadId: threadId, messageId: messageId, text: text,
+                                   requiresConfirmation: confirm), forKey: .data)
         case let .closeThread(id):
             try c.encode(CloseData(threadId: id), forKey: .data)
         }

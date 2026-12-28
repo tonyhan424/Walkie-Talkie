@@ -105,6 +105,18 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
     return true;
   };
 
+  /** Start tracking who has confirmed `message`: everyone in the room now, except its sender. */
+  const trackConfirmation = async (roomId, message) => {
+    const expectedUserIds = (await repo.listMembers(roomId)).map((m) => m.userId).filter((id) => id !== message.senderId);
+    await repo.putConfirmation(roomId, {
+      message,
+      expectedUserIds,
+      confirmedUserIds: [],
+      createdAt: message.sentAt,
+      expiresAt: message.sentAt + config.confirmationTtlMs,
+    });
+  };
+
   const dropFromPendingConfirmations = async (roomId, userId) => {
     for (const c of await repo.listConfirmations(roomId)) {
       if (!c.expectedUserIds.includes(userId)) continue;
@@ -223,16 +235,7 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
       sentAt: now(),
     };
 
-    if (requiresConfirmation) {
-      const expectedUserIds = (await repo.listMembers(roomId)).map((m) => m.userId).filter((id) => id !== conn.userId);
-      await repo.putConfirmation(roomId, {
-        message,
-        expectedUserIds,
-        confirmedUserIds: [],
-        createdAt: message.sentAt,
-        expiresAt: message.sentAt + config.confirmationTtlMs,
-      });
-    }
+    if (requiresConfirmation) await trackConfirmation(roomId, message);
     await repo.putRecentMessage(roomId, message, config.replyWindowMs);
 
     hub.publish(roomId, { type: ServerEvents.MESSAGE, data: { message } }, { exceptUserId: conn.userId });
@@ -283,12 +286,17 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
         if (!root || root.kind === MessageKinds.SYSTEM) {
           throw new ProtocolError(ErrorCodes.NOT_FOUND, 'That message has already faded and can no longer be replied to');
         }
-        thread = { id: newId('thr'), roomId, root, replies: [], createdAt: now(), createdBy: conn.userId };
-        created = true;
+        // Answering a confirmation that was itself sent in a thread continues that thread.
+        thread = root.threadId ? await repo.getThread(roomId, root.threadId) : null;
+        if (!thread) {
+          thread = { id: newId('thr'), roomId, root, replies: [], createdAt: now(), createdBy: conn.userId };
+          created = true;
+        }
       }
     }
     if (!thread) throw new ProtocolError(ErrorCodes.NOT_FOUND, 'That thread was closed');
 
+    const requiresConfirmation = data.requiresConfirmation === true;
     const sender = await markActive(roomId, conn.userId);
     const reply = {
       id: newId('rep'),
@@ -296,16 +304,38 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
       senderName: sender?.displayName ?? conn.displayName,
       text,
       sentAt: now(),
+      ...(requiresConfirmation && { requiresConfirmation }),
     };
     thread.replies.push(reply);
     await repo.putThread(roomId, thread);
+
+    // A confirmation reply is in the thread and is also tracked like any other
+    // confirmation, under the reply's id.
+    let message;
+    if (requiresConfirmation) {
+      message = {
+        id: reply.id,
+        roomId,
+        kind: MessageKinds.CONFIRMATION,
+        senderId: reply.senderId,
+        senderName: reply.senderName,
+        text,
+        mentions: [],
+        sentAt: reply.sentAt,
+        threadId: thread.id,
+      };
+      await trackConfirmation(roomId, message);
+    }
 
     hub.publish(roomId, {
       type: ServerEvents.THREAD_UPDATED,
       data: { thread, reason: created ? 'created' : 'reply', reply },
     });
+    // After thread_updated, so clients already have the thread it belongs to.
+    if (message) hub.publish(roomId, { type: ServerEvents.MESSAGE, data: { message } }, { exceptUserId: conn.userId });
     conn.send(ServerEvents.SEND_ACK, {
       clientMessageId: typeof data.clientMessageId === 'string' ? data.clientMessageId : null,
+      ...(message && { message }),
       threadId: thread.id,
       cooldownUntil: 0,
     }, requestId);
