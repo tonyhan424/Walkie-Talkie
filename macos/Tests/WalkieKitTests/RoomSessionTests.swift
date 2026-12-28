@@ -28,7 +28,8 @@ final class RoomSessionTests: XCTestCase {
 
     override func setUp() async throws {
         transport = MockTransport()
-        session = RoomSession(transport: transport, auth: StubAuth(), fadeDuration: { 0.2 }, undoWindow: 0.2)
+        session = RoomSession(transport: transport, auth: StubAuth(), fadeDuration: { 0.2 }, undoWindow: 0.2,
+                              minimumPopTime: 0.1, confirmGuardTime: 0)
         session.connect()
         let me = Member(userId: "me", displayName: "Me")
         let ben = Member(userId: "ben", displayName: "Ben")
@@ -80,15 +81,16 @@ final class RoomSessionTests: XCTestCase {
         XCTAssertEqual(session.confirmedPopId, "c1")
         // A message landing in that moment waits its turn instead of being dropped.
         transport.deliver(.message(message("m3")))
-        try await Task.sleep(for: .milliseconds(280))
+        let shown = try await popsUntilEmpty()
+        XCTAssertEqual(shown, ["c1", "m2", "m3"])
         XCTAssertNil(session.confirmedPopId)
-        XCTAssertEqual(session.activePop?.id, "m3")
     }
 
     func testSummonComposesRepliesOrConfirms() async {
         XCTAssertEqual(session.summonAction, .compose)
         transport.deliver(.message(message("s1", kind: .system)))
         XCTAssertEqual(session.summonAction, .compose, "system notes cannot be replied to")
+        session.dismissActivePop()
         let m = message("m1")
         transport.deliver(.message(m))
         XCTAssertEqual(session.summonAction, .reply(.message(m)))
@@ -118,8 +120,8 @@ final class RoomSessionTests: XCTestCase {
         XCTAssertEqual(session.activePop?.lines.map(\.text), ["hi", "yep", "great"])
         XCTAssertEqual(session.summonAction, .reply(.thread(id: "t1", root: m)))
 
-        try await Task.sleep(for: .milliseconds(280))
-        XCTAssertEqual(session.activePop?.id, "m2", "the message that waited shows next")
+        let shown = try await popsUntilEmpty()
+        XCTAssertEqual(shown, ["m1", "m2"], "the message that waited shows next")
     }
 
     func testConfirmationInAThreadPinsWithItsContext() async {
@@ -190,6 +192,98 @@ final class RoomSessionTests: XCTestCase {
         XCTAssertEqual(threadId, "t1")
         XCTAssertEqual(text, "ok?")
         XCTAssertTrue(confirm)
+    }
+
+    func testABurstShowsEveryMessageInTurn() async throws {
+        for id in ["m1", "m2", "m3"] { transport.deliver(.message(message(id))) }
+        let start = Date()
+        let shown = try await popsUntilEmpty()
+        XCTAssertEqual(shown, ["m1", "m2", "m3"], "none is replaced before it can be read")
+        XCTAssertGreaterThan(Date().timeIntervalSince(start), 0.38, "two short turns, then a full one")
+    }
+
+    func testABusyThreadDoesNotHoldUpOtherMessages() async throws {
+        let root = message("m1")
+        transport.deliver(.message(root))
+        transport.deliver(.message(message("m2")))
+        var thread = MiniThread(id: "t1", roomId: "room_1", root: root, createdBy: "ben")
+        for i in 0..<10 {
+            let reply = ThreadReply(id: "r\(i)", senderId: "ben", senderName: "Ben", text: "r\(i)")
+            thread.replies.append(reply)
+            transport.deliver(.threadUpdated(ThreadChange(thread: thread, reason: .reply, reply: reply)))
+            try await Task.sleep(for: .milliseconds(50))
+            if session.activePop?.id == "m2" { return }
+        }
+        XCTFail("m2 never got its turn")
+    }
+
+    func testAConfirmationThatJustAppearedIsNotConfirmedByAccident() async throws {
+        let session = RoomSession(transport: transport, auth: StubAuth(), confirmGuardTime: 0.1)
+        let me = Member(userId: "me", displayName: "Me")
+        transport.deliver(.roomJoined(snapshot(members: [me])))
+        transport.deliver(.message(message("c1", kind: .confirmation)))
+        XCTAssertEqual(session.summonAction, .ignore)
+        try await Task.sleep(for: .milliseconds(130))
+        XCTAssertEqual(session.summonAction, .confirm("c1"))
+    }
+
+    func testReconnectDropsSettledConfirmationsAndRepinsLostOnes() async {
+        let c1 = message("c1", kind: .confirmation), c2 = message("c2", kind: .confirmation)
+        transport.deliver(.message(c1))
+        transport.deliver(.message(c2))
+        // c1 was settled while we were away.
+        let me = Member(userId: "me", displayName: "Me")
+        let pending = PendingConfirmation(message: c2, expectedUserIds: ["me"])
+        transport.deliver(.roomJoined(snapshot(members: [me], confirmations: [pending])))
+        XCTAssertEqual(session.activePop?.id, "c2")
+        // We confirmed c2, but the relay never heard about it.
+        session.confirm("c2")
+        transport.deliver(.roomJoined(snapshot(members: [me], confirmations: [pending])))
+        XCTAssertEqual(session.summonAction, .confirm("c2"))
+        XCTAssertNil(session.fade, "pinned again")
+    }
+
+    func testFailedSendsAreReported() async {
+        var failed: [String] = []
+        session.onSendFailed = { text, _ in failed.append(text) }
+        session.send("one")
+        session.send("two")
+        session.send("three")
+        guard case let .sendMessage(first, _, _, _)? = transport.sent.first(where: { $0.type == "send_message" }) else { return XCTFail() }
+        transport.deliver(.sendAck(SendAck(clientMessageId: first)))
+        transport.deliver(.error(ServerError(code: "not_found", message: "closed", event: "reply_thread")))
+        XCTAssertEqual(failed, ["two"])
+        transport.onEvent?(.stateChanged(.disconnected(reason: "gone", retryIn: 1)))
+        XCTAssertEqual(failed, ["two", "three"])
+    }
+
+    func testAReplyDuringTheUndoWindowKeepsTheThread() async throws {
+        let reply = ThreadReply(id: "r1", senderId: "ben", senderName: "Ben", text: "wait")
+        var thread = MiniThread(id: "t1", roomId: "room_1", root: message("m1"), createdBy: "me")
+        transport.deliver(.threadUpdated(ThreadChange(thread: thread, reason: .created, reply: nil)))
+        session.closeThread("t1")
+        thread.replies = [reply]
+        transport.deliver(.threadUpdated(ThreadChange(thread: thread, reason: .reply, reply: reply)))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(transport.sent.contains(.closeThread(threadId: "t1")))
+        XCTAssertEqual(session.visibleThreads.map(\.id), ["t1"])
+    }
+
+    /// The ids of the pops shown from now until none is left.
+    private func popsUntilEmpty() async throws -> [String] {
+        var shown: [String] = []
+        for _ in 0..<400 {
+            guard let id = session.activePop?.id else { return shown }
+            if shown.last != id { shown.append(id) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTFail("pops never emptied")
+        return shown
+    }
+
+    private func snapshot(members: [Member], confirmations: [PendingConfirmation] = []) -> RoomSnapshot {
+        RoomSnapshot(room: RoomInfo(roomId: "room_1", roomCode: "ABC234"), selfMember: members[0], members: members,
+                     confirmations: confirmations, threads: [], limits: .defaults, serverTime: Date())
     }
 
     func testCancelledReplyLetsThePopFade() async throws {

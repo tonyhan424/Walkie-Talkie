@@ -6,12 +6,21 @@ final class PopArbiterTests: XCTestCase {
         ChatMessage(id: id, roomId: "room_1", kind: kind, senderId: "usr_other", senderName: "Ana", text: id, mentions: mentions)
     }
 
-    func testNormalSwapsNormal() {
+    func testNormalMessagesTakeTurns() {
         var a = PopArbiter()
         XCTAssertTrue(a.offer(.forMessage(msg("m1"), selfId: "me")))
-        XCTAssertTrue(a.offer(.forMessage(msg("m2"), selfId: "me")))
+        XCTAssertFalse(a.offer(.forMessage(msg("m2"), selfId: "me")))
+        XCTAssertEqual(a.current?.id, "m1")
+        XCTAssertTrue(a.dismissCurrent())
         XCTAssertEqual(a.current?.id, "m2")
-        XCTAssertTrue(a.queue.isEmpty)
+    }
+
+    func testOnlyTheNewestMessagesWaitButMentionsAlwaysDo() {
+        var a = PopArbiter()
+        a.offer(.forMessage(msg("shown"), selfId: "me"))
+        for i in 0..<12 { a.offer(.forMessage(msg("m\(i)"), selfId: "me")) }
+        a.offer(.forMessage(msg("hey", mentions: ["me"]), selfId: "me"))
+        XCTAssertEqual(a.queue.map(\.id), ["hey"] + (2..<12).map { "m\($0)" })
     }
 
     func testMentionIsProtectedFromNormalMessages() {
@@ -20,7 +29,7 @@ final class PopArbiterTests: XCTestCase {
         XCTAssertEqual(a.current?.priority, .mention)
         XCTAssertFalse(a.offer(.forMessage(msg("m2"), selfId: "me")))
         XCTAssertEqual(a.current?.id, "m1")
-        XCTAssertTrue(a.queue.isEmpty, "ambient pops are dropped, not queued")
+        XCTAssertEqual(a.queue.map(\.id), ["m2"])
     }
 
     func testConfirmationStaysPinnedAndQueuesProtectedPops() {
@@ -28,19 +37,12 @@ final class PopArbiterTests: XCTestCase {
         let c = PendingConfirmation(message: msg("c1", kind: .confirmation), expectedUserIds: ["me"])
         a.offer(.forConfirmation(c))
         XCTAssertFalse(a.current!.fades)
-        a.offer(.forMessage(msg("m1", mentions: ["me"]), selfId: "me"))
         a.offer(.forMessage(msg("m2"), selfId: "me"))
+        a.offer(.forMessage(msg("m1", mentions: ["me"]), selfId: "me"))
         XCTAssertEqual(a.current?.id, "c1")
-        XCTAssertEqual(a.queue.map(\.id), ["m1"])
+        XCTAssertEqual(a.queue.map(\.id), ["m1", "m2"], "the mention goes first")
         XCTAssertTrue(a.remove(id: "c1"))
         XCTAssertEqual(a.current?.id, "m1")
-    }
-
-    func testNormalIsReplacedByMention() {
-        var a = PopArbiter()
-        a.offer(.forMessage(msg("m1"), selfId: "me"))
-        XCTAssertTrue(a.offer(.forMessage(msg("m2", mentions: ["me"]), selfId: "me")))
-        XCTAssertEqual(a.current?.id, "m2")
     }
 
     func testDuplicateOffersAreIgnored() {

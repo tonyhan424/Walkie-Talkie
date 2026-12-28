@@ -28,6 +28,7 @@ public final class OverlayController {
         self.prefs = prefs
         self.ui = OverlayUIState(corner: prefs.snappedCorner, isLockedIn: prefs.isLockedIn)
         session.isSuppressed = prefs.isLockedIn
+        session.onSendFailed = { [weak self] in self?.sendFailed($0, $1) }
     }
 
     private var theme: WalkieTheme { ThemeRegistry.theme(id: prefs.activeThemeID, scale: prefs.uiScale) }
@@ -216,6 +217,7 @@ public final class OverlayController {
         case .confirm(let id): session.confirm(id)
         case .reply(let target): showInput(reply: target)
         case .compose: showInput(reply: nil)
+        case .ignore: break
         }
     }
 
@@ -251,7 +253,8 @@ public final class OverlayController {
         switch outcome {
         case .sent:
             session.endReply(sent: true)
-            showSentNote(input.text)
+            showNote(SentNote(text: input.text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                     for: AppConstants.sentNoteDuration)
             input.reset()
             closeInput()
         case .empty:
@@ -264,14 +267,21 @@ public final class OverlayController {
     }
 
     /// Purely visual: focus is already back in your app while it plays.
-    private func showSentNote(_ text: String) {
-        let note = SentNote(text: text.trimmingCharacters(in: .whitespacesAndNewlines))
+    private func showNote(_ note: SentNote, for duration: TimeInterval) {
         ui.sentNote = note
         sentNoteTask?.cancel()
         sentNoteTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(AppConstants.sentNoteDuration))
+            try? await Task.sleep(for: .seconds(duration))
             guard !Task.isCancelled else { return }
             self?.ui.sentNote = nil
+        }
+    }
+
+    private func sendFailed(_ text: String, _ reason: String) {
+        if ui.isInputVisible {
+            ui.input.feedback = "Your last message was not sent. \(reason)" // don't cover what you are typing now
+        } else {
+            showNote(SentNote(text: text, failure: reason), for: AppConstants.failedNoteDuration)
         }
     }
 

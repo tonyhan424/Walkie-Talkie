@@ -86,7 +86,7 @@ private struct OverlayContent: View {
             // The sent note takes over the input bar's place without a cross-fade.
             ZStack {
                 if let note = controller.ui.sentNote {
-                    SentNoteView(note: note).id(note.id).transition(.identity)
+                    NoteView(note: note).id(note.id).transition(.identity)
                 } else {
                     InputBarView(controller: controller).transition(.identity)
                 }

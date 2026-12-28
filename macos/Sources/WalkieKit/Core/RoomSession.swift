@@ -29,6 +29,8 @@ public enum SummonAction: Equatable, Sendable {
     case reply(ReplyTarget)
     /// Nothing to answer: write a new message.
     case compose
+    /// A confirmation appeared this very moment: don't confirm it by accident.
+    case ignore
 }
 
 /// The messaging engine: room state, pop arbitration and the
@@ -70,13 +72,21 @@ public final class RoomSession {
     @ObservationIgnored private let auth: AuthProvider
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let undoWindow: TimeInterval
+    @ObservationIgnored private let minimumPopTime: TimeInterval
+    @ObservationIgnored private let confirmGuardTime: TimeInterval
     @ObservationIgnored public var fadeDuration: () -> TimeInterval
     /// Called when someone @mentions you (the app plays a quiet tick if enabled).
     @ObservationIgnored public var onMention: (() -> Void)?
+    /// Called with a message's text and the reason when it did not reach the room.
+    @ObservationIgnored public var onSendFailed: ((_ text: String, _ reason: String) -> Void)?
 
     @ObservationIgnored private var fadeTask: Task<Void, Never>?
     @ObservationIgnored private var undoTask: Task<Void, Never>?
     @ObservationIgnored private var joinIntent: JoinIntent?
+    /// Sent, but not yet acknowledged by the relay, oldest first.
+    @ObservationIgnored private var unacknowledged: [(clientId: String, text: String)] = []
+    /// When the visible pop appeared (or last got a fresh start).
+    @ObservationIgnored private var shownPop: (id: String, at: Date)?
     @ObservationIgnored private var isPopHovered = false
     /// You are replying to the visible pop: it neither fades nor gets replaced.
     @ObservationIgnored private var isPopHeld = false
@@ -92,11 +102,15 @@ public final class RoomSession {
                 auth: AuthProvider,
                 fadeDuration: @escaping () -> TimeInterval = { AppConstants.defaultFadeDuration },
                 undoWindow: TimeInterval = AppConstants.threadUndoWindow,
+                minimumPopTime: TimeInterval = AppConstants.minimumPopTime,
+                confirmGuardTime: TimeInterval = AppConstants.confirmGuardTime,
                 now: @escaping () -> Date = Date.init) {
         self.transport = transport
         self.auth = auth
         self.fadeDuration = fadeDuration
         self.undoWindow = undoWindow
+        self.minimumPopTime = minimumPopTime
+        self.confirmGuardTime = confirmGuardTime
         self.now = now
         transport.onEvent = { [weak self] event in self?.handle(event) }
     }
@@ -109,7 +123,10 @@ public final class RoomSession {
 
     public var summonAction: SummonAction {
         guard let pop = activePop else { return .compose }
-        if case .confirmation(let c) = pop.content, c.id != confirmedPopId { return .confirm(c.id) }
+        if case .confirmation(let c) = pop.content, c.id != confirmedPopId {
+            if let shownPop, now().timeIntervalSince(shownPop.at) < confirmGuardTime { return .ignore }
+            return .confirm(c.id)
+        }
         return pop.replyTarget.map(SummonAction.reply) ?? .compose
     }
 
@@ -206,6 +223,7 @@ public final class RoomSession {
             transport.send(.replyThread(clientMessageId: clientId, threadId: id, messageId: nil, text: text,
                                         requiresConfirmation: requiresConfirmation))
         }
+        unacknowledged.append((clientId, text))
         if let id = selfId { touch(id) }
         return .sent
     }
@@ -221,6 +239,7 @@ public final class RoomSession {
         }
         // The card now says "Confirmed" and fades like a normal message, leaving time to reply.
         confirmedPopId = messageId
+        shownPop = nil // a fresh start for the countdown
         popChanged()
     }
 
@@ -247,7 +266,10 @@ public final class RoomSession {
     public func endReply(sent: Bool) {
         guard isPopHeld else { return }
         isPopHeld = false
-        if sent { popChanged() } else { refreshFade() }
+        if sent {
+            shownPop = nil // a fresh start for the countdown
+            popChanged()
+        } else { refreshFade() }
     }
 
     private var isFadePaused: Bool { isPopHovered || isPopHeld }
@@ -273,14 +295,25 @@ public final class RoomSession {
     private func offer(_ pop: ActivePop) {
         if isSuppressed && pop.priority != .confirmation { return }
         if pop.priority == .mention { onMention?() }
-        if pops.offer(pop, holding: isPopHeld || confirmedPopId != nil) { popChanged() }
+        if pops.offer(pop) {
+            popChanged()
+        } else if !isFadePaused {
+            scheduleFade() // something is waiting now, so the visible pop may leave sooner
+        }
     }
 
     private func popChanged() {
         fadeTask?.cancel()
+        let isSamePop = pops.current != nil && pops.current?.id == shownPop?.id
+        if !isSamePop { shownPop = pops.current.map { ($0.id, now()) } }
         guard let pop = pops.current, pop.fades || pop.id == confirmedPopId else {
             fade = nil
             return
+        }
+        // New replies restart the countdown, but a busy thread can't hold up the others forever.
+        if isSamePop, fade != nil, !pops.queue.isEmpty, let shownPop,
+           now().timeIntervalSince(shownPop.at) >= fadeDuration() {
+            return refreshFade()
         }
         var timer = FadeTimer(duration: fadeDuration(), startingAt: now())
         if isFadePaused { timer.pause(at: now()) }
@@ -290,8 +323,13 @@ public final class RoomSession {
 
     private func scheduleFade() {
         fadeTask?.cancel()
-        guard let timer = fade, let popId = pops.current?.id else { return }
-        let remaining = timer.remaining(at: now())
+        guard let timer = fade, let pop = pops.current else { return }
+        let popId = pop.id
+        var remaining = timer.remaining(at: now())
+        if !pops.queue.isEmpty, !pop.isProtected || popId == confirmedPopId {
+            let elapsed = timer.duration - remaining
+            remaining = min(remaining, max(0, minimumPopTime - elapsed))
+        }
         fadeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(remaining))
             guard !Task.isCancelled, let self, self.pops.current?.id == popId else { return }
@@ -353,13 +391,18 @@ public final class RoomSession {
         switch event {
         case .stateChanged(let state):
             switch state {
-            case .idle: status = .offline
+            case .idle:
+                status = .offline
+                unacknowledged = []
             case .connecting: status = status == .offline ? .connecting : status
             case .connected:
                 status = .online
                 if joinIntent != nil { sendJoin() } // first join, or rejoin after a drop
             case .disconnected(_, let retry):
                 status = .reconnecting(retryIn: retry)
+                let lost = unacknowledged
+                unacknowledged = []
+                for message in lost { onSendFailed?(message.text, "The connection dropped, so it may not have arrived.") }
             }
         case .received(let e):
             handle(e)
@@ -383,6 +426,7 @@ public final class RoomSession {
         case .message(let m):
             receive(m)
         case .sendAck(let ack):
+            unacknowledged.removeAll { $0.clientId == ack.clientMessageId }
             if let m = ack.message, m.kind == .confirmation, confirmation(m.id) == nil {
                 let expected = teammates.map(\.userId)
                 confirmations.append(PendingConfirmation(message: m, expectedUserIds: expected, createdAt: m.sentAt))
@@ -394,6 +438,8 @@ public final class RoomSession {
             removeConfirmationPop(id)
         case .threadUpdated(let change):
             upsert(change.thread)
+            // Someone replied while you were closing it: keep it, or their reply would be deleted unseen.
+            if let reply = change.reply, reply.senderId != selfId, change.thread.id == pendingClose?.threadId { undoCloseThread() }
             if let reply = change.reply, change.thread.id != pendingClose?.threadId {
                 let pop = ActivePop.forThread(change.thread)
                 if reply.senderId != selfId, reply.requiresConfirmation != true {
@@ -450,6 +496,15 @@ public final class RoomSession {
         // People here come first, then anyone who left but is still in History.
         let inHistory = threads.flatMap { [$0.root.senderId] + $0.replies.map(\.senderId) } + confirmations.map(\.message.senderId)
         for id in members.map(\.userId) + inHistory { nameColors.assign(id) }
+        // While you were offline a confirmation may have been settled, or yours may not have arrived.
+        let awaiting = Set(snap.confirmations.filter { $0.awaitsConfirmation(from: snap.selfMember.userId) }.map(\.id))
+        if let id = confirmedPopId, awaiting.contains(id) {
+            confirmedPopId = nil
+            popChanged()
+        }
+        for pop in [pops.current].compactMap({ $0 }) + pops.queue where pop.priority == .confirmation && !awaiting.contains(pop.id) {
+            removeConfirmationPop(pop.id)
+        }
         for c in snap.confirmations where c.awaitsConfirmation(from: snap.selfMember.userId) {
             offer(confirmationPop(c))
         }
@@ -486,6 +541,10 @@ public final class RoomSession {
     }
 
     private func handle(_ err: ServerError) {
+        // The relay handles one client's messages in order, so the failure belongs to the oldest one.
+        if ["send_message", "reply_thread"].contains(err.event), !unacknowledged.isEmpty {
+            onSendFailed?(unacknowledged.removeFirst().text, err.message)
+        }
         switch err.code {
         case "room_not_found", "room_full", "auth_failed":
             isJoining = false
@@ -506,6 +565,7 @@ public final class RoomSession {
         members = []
         confirmations = []
         threads = []
+        unacknowledged = []
         undoCloseThread()
         resetPops()
         isJoining = false

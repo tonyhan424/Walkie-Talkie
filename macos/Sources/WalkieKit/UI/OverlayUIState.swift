@@ -24,8 +24,13 @@ public final class OverlayUIState {
 public struct SentNote: Identifiable, Equatable, Sendable {
     public let id = UUID()
     public let text: String
+    /// Why the message did not reach the room; nil when it did.
+    public let failure: String?
 
-    public init(text: String) { self.text = text }
+    public init(text: String, failure: String? = nil) {
+        self.text = text
+        self.failure = failure
+    }
 }
 
 /// The input bar: text (wraps, but never contains line breaks), @mention autocomplete, reply target.

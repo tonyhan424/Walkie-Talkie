@@ -15,7 +15,7 @@ A floating, screen-share-invisible macOS overlay for quick messages with teammat
 cd server
 npm install
 npm start            # ws://localhost:8787/ws  (health check: http://localhost:8787/healthz)
-npm test             # 11 integration tests over real sockets
+npm test             # 12 integration tests over real sockets
 ```
 
 You can override settings with environment variables: `PORT`, `MAX_MESSAGE_CHARS` (default 140), `REPLY_WINDOW_MS`, `CONFIRMATION_TTL_MS`, `THREAD_TTL_MS` (default 300000), `EMPTY_ROOM_TTL_MS`, `HEARTBEAT_TIMEOUT_MS`. See `server/src/config.js`.
@@ -74,7 +74,8 @@ Note: a global `⇧Tab` hotkey takes over the normal "move focus back" shortcut 
 - **Icon state.** Up to 4 teammates are shown in full. With 5 or more, you see the 3 most recently active plus a `+N` circle. Teammates who have been idle for 5 minutes (system idle time, sampled every 20 seconds) appear dimmed and desaturated. Hover the cluster to see the History and **Truly Locked In** buttons. Locked-In mode hides the overlay but keeps the socket connected. To leave it, use the menu bar icon or `⌥⇧Tab`.
 - **Conversation pops.** Replying keeps the message on screen, with the input bar under it. Your reply and any answers join the same card (the last 4 lines). While you type, the countdown stops and other messages wait their turn. The teammate cluster steps aside while a message is showing.
 - **Input bar.** Long messages wrap and the bar grows downward (upward in the bottom corners), so you always see the whole message. When you send, the message flies off to the right and leaves "Sent" behind for a moment.
-- **One pop at a time.** A normal message fades after 6 seconds, with a shrinking bar. Hovering pauses the fade and shows **Reply**. A newer normal message replaces an older one, but never replaces an @mention aimed at you or a pinned Confirmation. Mentions and confirmations that arrive while another one is showing wait in a queue, so they're never lost. Mentions play a quiet "Tink" (you can turn this off). Everything else is silent.
+- **One pop at a time.** A normal message fades after 6 seconds, with a shrinking bar. Hovering pauses the fade and shows **Reply**. When several arrive together they take turns: each stays at least 2 seconds, and the last one gets its full 6. Mentions and Confirmations go to the front of the line and are never dropped. If more than 10 normal messages are waiting, the oldest are skipped. Mentions play a quiet "Tink" (you can turn this off). Everything else is silent.
+- **Failed sends.** If the server turns a message down or the connection drops before it answers, a "Not sent" card shows the message and the reason.
 - **Confirmation.** It stays pinned until you press `⇧Tab` or click the button. The card then shows **Confirmed** and fades after 6 seconds, like a normal message. Press `⇧Tab` again in that time to reply, which starts a thread. Confirming sends a silent check back, and History shows who has confirmed and who is still pending. It clears once everyone confirms. A reply in a thread can be a confirmation too: the card shows the thread above it, and closing the thread does not cancel it.
 - **Mini threads.** Replying to a pop turns that message into a thread in History. It clears for everyone 5 minutes after its last message, or as soon as anyone clicks **Close**. It stays while a confirmation in it is still waiting on someone. The person who closes it gets a 3-second "Thread closed — Undo" bar. After that, the server deletes the thread for everyone and sends the room a fading "{Name} deleted thread" note.
 - **Name colors.** In History, each person has their own pastel name color, and keeps it for as long as you are in the room. With more than 8 people, some share.

@@ -2,9 +2,9 @@ import Foundation
 
 /// Priority decides whether an incoming pop may replace the one on screen.
 public enum PopPriority: Int, Comparable, Sendable {
-    /// Normal messages, thread replies and system notes: swapped freely, never queued.
+    /// Normal messages, thread replies and system notes: make way sooner when others are waiting.
     case ambient = 0
-    /// A message that @mentions you: protected from ambient swaps, fades normally.
+    /// A message that @mentions you: always gets its full time on screen.
     case mention = 1
     /// A pending confirmation: pinned until you confirm.
     case confirmation = 2
@@ -110,12 +110,11 @@ public struct ActivePop: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Enforces "only one pop at a time":
-/// - an ambient pop replaces another ambient pop;
-/// - an ambient pop is dropped while a mention or confirmation is showing;
-/// - mentions and confirmations that arrive while a protected pop is showing
-///   wait in a FIFO queue so they are never lost;
-/// - while the visible pop is held (you are replying to it), everything waits.
+/// Enforces "only one pop at a time". Whatever arrives while a pop is showing
+/// waits its turn, so nobody's message is swapped away before it can be read:
+/// - mentions and confirmations go ahead of normal messages, otherwise first come, first served;
+/// - only the newest `maxWaitingMessages` normal messages wait (mentions and confirmations are never dropped).
+/// `RoomSession` decides how long the visible pop stays.
 public struct PopArbiter: Equatable, Sendable {
     public private(set) var current: ActivePop?
     public private(set) var queue: [ActivePop] = []
@@ -124,18 +123,22 @@ public struct PopArbiter: Equatable, Sendable {
 
     /// Returns true when the visible pop changed.
     @discardableResult
-    public mutating func offer(_ pop: ActivePop, holding: Bool = false) -> Bool {
+    public mutating func offer(_ pop: ActivePop) -> Bool {
         if contains(id: pop.id) { return update(pop) }
-        guard let shown = current else {
+        guard current != nil else {
             current = pop
             return true
         }
-        if shown.isProtected || holding {
-            if pop.isProtected || holding { queue.append(pop) }
+        guard !pop.isProtected else {
+            queue.insert(pop, at: queue.firstIndex { !$0.isProtected } ?? queue.endIndex)
             return false
         }
-        current = pop
-        return true
+        queue.append(pop)
+        if queue.filter({ !$0.isProtected }).count > AppConstants.maxWaitingMessages,
+           let oldest = queue.firstIndex(where: { !$0.isProtected }) {
+            queue.remove(at: oldest)
+        }
+        return false
     }
 
     public func contains(id: String) -> Bool {

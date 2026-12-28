@@ -249,6 +249,30 @@ test('quiet threads clear for everyone, but not while a confirmation in them is 
   await own.close();
 });
 
+test('a whole room sending, replying and confirming at once loses nothing', async () => {
+  const names = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const { clients } = await room(...names);
+  const [a, ...others] = clients;
+  a.send('send_message', { text: 'ready?', requiresConfirmation: true });
+  const root = (await others[0].next('message')).data.message;
+
+  others.forEach((c) => { c.send('reply_thread', { messageId: root.id, text: c.displayName }); });
+  others.forEach((c) => { c.send('confirm_message', { messageId: root.id }); });
+  const last = (await a.next('thread_updated', (x) => x.thread.replies.length === others.length)).data.thread;
+  assert.deepEqual(last.replies.map((r) => r.text).sort(), names.slice(1));
+  await a.next('confirmation_resolved');
+
+  clients.forEach((c) => { for (let i = 0; i < 5; i += 1) c.send('send_message', { text: `${c.displayName}${i}` }); });
+  for (const c of others) {
+    for (let i = 0; i < 5; i += 1) {
+      // Each person's messages arrive once and in order.
+      const m = (await c.next('message', (x) => x.message.senderName === 'A' && x.message.kind === 'normal')).data.message;
+      assert.equal(m.text, `A${i}`);
+    }
+  }
+  clients.forEach((x) => x.close());
+});
+
 test('presence updates fan out and leaving notifies the room', async () => {
   const { clients: [a, b] } = await room('A', 'B');
   b.send('presence_update', { state: 'idle' });
