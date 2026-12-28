@@ -6,6 +6,8 @@ struct MessagePopView: View {
     @Environment(\.walkieTheme) private var theme
     let controller: OverlayController
     let pop: ActivePop
+    /// You are replying: the input bar continues this card, which is then drawn around both.
+    var isJoined = false
 
     var body: some View {
         let session = controller.session
@@ -23,7 +25,7 @@ struct MessagePopView: View {
                         if !controller.ui.isInputVisible {
                             replyButton(title: "\(controller.prefs.summonHotkey.spelledOut) to reply")
                         }
-                    } else if hovered {
+                    } else if hovered, !controller.ui.isInputVisible {
                         replyButton()
                     }
                     Spacer(minLength: 0)
@@ -33,13 +35,14 @@ struct MessagePopView: View {
                     .transition(.opacity)
             }
         }
-        .padding(theme.metrics.cardPadding)
-        .frame(width: theme.metrics.popWidth, alignment: .leading)
+        .padding([.top, .horizontal], theme.metrics.cardPadding)
+        .padding(.bottom, isJoined ? theme.metrics.rowSpacing : theme.metrics.cardPadding)
+        .frame(width: theme.metrics.cardWidth, alignment: .leading)
         .overlay(alignment: .bottom) {
-            if session.fade != nil { PopTimerBar(session: session) }
+            if session.fade != nil, !isJoined { PopTimerBar(session: session) }
         }
         .clipShape(shape)
-        .walkieCard(highlighted: highlighted)
+        .walkieCard(highlighted: highlighted, isVisible: !isJoined)
         .overlayRegion(.pop)
         .animation(theme.motion.hoverAnimation, value: session.confirmedPopId)
     }
@@ -60,15 +63,13 @@ struct MessagePopView: View {
         }
     }
 
-    private func text(for line: ActivePop.Line, isSelf: Bool) -> Text {
+    @ViewBuilder
+    private func text(for line: ActivePop.Line, isSelf: Bool) -> some View {
         if pop.isSystemNote {
-            return Text(line.text).font(theme.typography.caption.italic()).foregroundColor(theme.colors.textSecondary)
+            Text(line.text).font(theme.typography.caption.italic()).foregroundStyle(theme.colors.textSecondary)
+        } else {
+            ConversationLine(name: line.senderName, isSelf: isSelf, text: line.text)
         }
-        return Text(isSelf ? "You" : line.senderName)
-            .font(theme.typography.bodyEmphasis)
-            .foregroundColor(isSelf ? theme.colors.textSecondary : theme.colors.accent)
-            + Text("  ")
-            + Text(line.text).font(theme.typography.body).foregroundColor(theme.colors.textPrimary)
     }
 
     @ViewBuilder

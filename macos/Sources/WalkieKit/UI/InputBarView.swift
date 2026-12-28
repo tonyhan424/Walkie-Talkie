@@ -1,32 +1,35 @@
 import AppKit
 import SwiftUI
 
-/// Plain-text input summoned by the global hotkey. Long messages wrap onto new
+/// Plain-text input summoned by the global hotkey. It looks like the message it
+/// is about to become: a "You" line in the same card messages arrive in. Long messages wrap onto new
 /// lines and the bar grows downward, so the whole message stays visible.
 /// Enter sends · Tab toggles Confirmation · ⌘Enter sends as Confirmation · Esc cancels (keys handled by OverlayController).
 struct InputBarView: View {
     @Environment(\.walkieTheme) private var theme
     let controller: OverlayController
+    /// Replying to the message on screen: this is the next line of its card, not a card of its own.
+    var isJoined = false
     @FocusState private var focused: Bool
 
     var body: some View {
         let model = controller.ui.input
         let session = controller.session
-        let rowHeight = theme.metrics.iconButtonSize
+        let isNearLimit = model.remainingChars <= AppConstants.charCounterThreshold
 
         VStack(alignment: .leading, spacing: theme.metrics.rowSpacing) {
             // Only needed when the message itself is not on screen right above.
             if let target = model.replyTarget, session.activePop?.replyTarget?.root.id != target.root.id {
-                HStack(spacing: theme.metrics.rowSpacing / 2) {
-                    Image(systemName: "arrowshape.turn.up.left")
-                    Text("\(target.root.senderName): \(target.root.text)").lineLimit(1)
-                }
-                .font(theme.typography.caption)
-                .foregroundStyle(theme.colors.textTertiary)
+                ConversationLine(name: target.root.senderName, isSelf: target.root.senderId == session.selfId,
+                                 text: target.root.text)
+                    .lineLimit(1)
             }
 
             HStack(alignment: .top, spacing: theme.metrics.rowSpacing) {
-                TextField("Say something to the room…",
+                Text("You")
+                    .font(theme.typography.bodyEmphasis)
+                    .foregroundStyle(theme.colors.textSecondary)
+                TextField(model.replyTarget == nil ? "Message the room…" : "Reply…",
                           text: Binding(get: { model.text }, set: { model.setText($0); syncField(to: model.text) }),
                           axis: .vertical)
                     .textFieldStyle(.plain)
@@ -36,8 +39,6 @@ struct InputBarView: View {
                     .foregroundStyle(theme.colors.textPrimary)
                     .tint(theme.colors.accent)
                     .focused($focused)
-                    // Lines the first line up with the controls. Fixed, so extra lines only add height below.
-                    .padding(.vertical, max(0, (rowHeight - lineHeight) / 2))
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 IconButton(systemName: model.requiresConfirmation ? "checkmark.circle.fill" : "checkmark.circle",
@@ -46,16 +47,8 @@ struct InputBarView: View {
                            font: theme.typography.title) {
                     model.toggleConfirmation()
                 }
-                // Fixed slot, so the text never re-wraps when the counter appears.
-                ZStack {
-                    if model.remainingChars <= AppConstants.charCounterThreshold {
-                        Text("\(model.remainingChars)")
-                            .font(theme.typography.monoCaption)
-                            .foregroundStyle(model.remainingChars <= 10 ? theme.colors.danger : theme.colors.textTertiary)
-                            .fixedSize()
-                    }
-                }
-                .frame(width: rowHeight, height: rowHeight)
+                // Centers it on the first line without making the line taller than in a message.
+                .padding(.vertical, min(0, (lineHeight - theme.metrics.iconButtonSize) / 2))
             }
 
             if model.hasSuggestions {
@@ -68,20 +61,25 @@ struct InputBarView: View {
                 }
             }
 
-            if let feedback = model.feedback {
-                Text(feedback)
-                    .font(theme.typography.caption)
-                    .foregroundStyle(theme.colors.textTertiary)
+            // On its own line, so the text never re-wraps when the counter appears.
+            if model.feedback != nil || isNearLimit {
+                HStack(alignment: .firstTextBaseline, spacing: theme.metrics.rowSpacing) {
+                    Text(model.feedback ?? "")
+                        .font(theme.typography.caption)
+                        .foregroundStyle(theme.colors.textTertiary)
+                    Spacer(minLength: 0)
+                    if isNearLimit {
+                        Text("\(model.remainingChars)")
+                            .font(theme.typography.monoCaption)
+                            .foregroundStyle(model.remainingChars <= 10 ? theme.colors.danger : theme.colors.textTertiary)
+                    }
+                }
             }
         }
-        .padding(theme.metrics.cardPadding)
-        .frame(width: theme.metrics.inputWidth, alignment: .leading)
-        .walkieCard(highlighted: true)
-        .background {
-            RoundedRectangle(cornerRadius: theme.metrics.cardCornerRadius + theme.metrics.focusGlowWidth, style: .continuous)
-                .fill(theme.colors.focusGlow)
-                .padding(-theme.metrics.focusGlowWidth)
-        }
+        .padding([.bottom, .horizontal], theme.metrics.cardPadding)
+        .padding(.top, isJoined ? 0 : theme.metrics.cardPadding)
+        .frame(width: theme.metrics.cardWidth, alignment: .leading)
+        .walkieCard(isVisible: !isJoined)
         .overlayRegion(.input)
         .onAppear { focused = true }
         .onChange(of: model.focusRequest) { _, _ in focused = true }

@@ -20,53 +20,49 @@ private struct FailedNoteView: View {
             Text("Not sent. \(reason)")
                 .font(theme.typography.captionEmphasis)
                 .foregroundStyle(theme.colors.danger)
-            Text(text)
-                .font(theme.typography.body)
-                .foregroundStyle(theme.colors.textPrimary)
+            ConversationLine(isSelf: true, text: text)
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(theme.metrics.cardPadding)
-        .frame(width: theme.metrics.inputWidth, alignment: .leading)
-        .walkieCard(highlighted: true)
+        .frame(width: theme.metrics.cardWidth, alignment: .leading)
+        .walkieCard()
     }
 }
 
-/// Plays when you send: the message flies off to the right and uncovers "Sent".
-/// It reports no overlay region, so clicks pass straight through it.
+/// Plays when you send: the message shoots off to the right and leaves the word
+/// "Sent", which fades at once. It reports no overlay region, so clicks pass
+/// straight through it.
 private struct SentNoteView: View {
     @Environment(\.walkieTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let note: SentNote
     @State private var hasFlown = false
+    @State private var hasFaded = false
 
     var body: some View {
         // The message sizes the card, so "Sent" sits exactly where the input bar was.
-        Text(note.text)
-            .font(theme.typography.body)
-            .foregroundStyle(theme.colors.textPrimary)
+        ConversationLine(isSelf: true, text: note.text)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, minHeight: theme.metrics.iconButtonSize, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(theme.metrics.cardPadding)
-            .frame(width: theme.metrics.inputWidth, alignment: .leading)
-            .walkieCard(highlighted: true)
-            .offset(x: hasFlown && !reduceMotion ? theme.metrics.inputWidth : 0)
+            .frame(width: theme.metrics.cardWidth, alignment: .leading)
+            .walkieCard()
+            .offset(x: hasFlown && !reduceMotion ? theme.metrics.cardWidth : 0)
             .opacity(hasFlown ? 0 : 1)
             .background {
-                HStack(spacing: theme.metrics.rowSpacing / 2) {
-                    Image(systemName: "checkmark")
-                    Text("Sent")
-                }
-                .font(theme.typography.bodyEmphasis)
-                .foregroundStyle(theme.colors.confirm)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .walkieCard()
-                // Fades in underneath: a see-through card would show it too early.
-                .opacity(hasFlown ? 1 : 0)
+                Text("Sent")
+                    .font(theme.typography.bodyEmphasis)
+                    .foregroundStyle(theme.colors.confirm)
+                    // There is no card behind it, so a soft edge keeps it readable on any window.
+                    .shadow(color: theme.colors.cardFill, radius: theme.metrics.hairline * 3)
+                    .opacity(hasFlown ? 1 : 0)
+                    .opacity(hasFaded ? 0 : 1)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Sent")
             .onAppear {
                 withAnimation(theme.motion.sendFlyAnimation) { hasFlown = true }
+                withAnimation(theme.motion.sentFadeAnimation) { hasFaded = true }
             }
     }
 }

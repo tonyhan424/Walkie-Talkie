@@ -85,7 +85,7 @@ public final class OverlayController {
             let needsKey = self.session.room == nil || self.ui.isInputVisible
             self.panel.allowsKey = needsKey
             if self.session.room != nil, !self.ui.isInputVisible, self.panel.isKeyWindow {
-                self.focus.restore() // joined from the lobby: hand focus back
+                self.focus.restore(from: self.panel) // joined from the lobby: hand focus back
             }
         }
     }
@@ -212,7 +212,14 @@ public final class OverlayController {
     /// Global hotkey handler: confirm a pinned confirmation, reply to the
     /// message on screen, or start a new one. Pressing it again closes the bar.
     public func summon() {
-        if ui.isInputVisible { return cancelInput() }
+        if ui.isInputVisible {
+            // Wait for the hotkey event to finish: handing focus to another app from inside it is unreliable.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.ui.isInputVisible else { return }
+                self.cancelInput()
+            }
+            return
+        }
         switch session.summonAction {
         case .confirm(let id): session.confirm(id)
         case .reply(let target): showInput(reply: target)
@@ -238,6 +245,12 @@ public final class OverlayController {
         installKeyMonitor()
     }
 
+    /// The input bar is open as a reply to the message on screen, so both share one card.
+    var isReplyingToActivePop: Bool {
+        guard ui.isInputVisible, session.isPopHeld, let target = ui.input.replyTarget else { return false }
+        return session.activePop?.replyTarget?.root.id == target.root.id
+    }
+
     /// Esc: clear the text, close the bar, return focus.
     public func cancelInput() {
         ui.input.reset()
@@ -254,7 +267,7 @@ public final class OverlayController {
         case .sent:
             session.endReply(sent: true)
             showNote(SentNote(text: input.text.trimmingCharacters(in: .whitespacesAndNewlines)),
-                     for: AppConstants.sentNoteDuration)
+                     for: theme.motion.sentTotal)
             input.reset()
             closeInput()
         case .empty:
@@ -299,7 +312,7 @@ public final class OverlayController {
         removeKeyMonitor()
         panel.allowsKey = session.room == nil
         // Put the caret back where it was.
-        focus.restore()
+        focus.restore(from: panel)
         panel.orderFrontRegardless()
     }
 
