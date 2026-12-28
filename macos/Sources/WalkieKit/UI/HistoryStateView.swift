@@ -1,10 +1,13 @@
 import SwiftUI
 
 /// Mini Discord-style card. Only shows what persists: pending confirmations
-/// and mini threads. Normal messages are never saved.
+/// first, then mini threads, newest at the top. Grows up to a fixed height, then
+/// scrolls. Normal messages are never saved.
 struct HistoryStateView: View {
     @Environment(\.walkieTheme) private var theme
     let controller: OverlayController
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var contentHeight: CGFloat = 0
 
     var body: some View {
         let session = controller.session
@@ -13,11 +16,22 @@ struct HistoryStateView: View {
             if let pending = session.pendingClose {
                 UndoBar(session: session, pending: pending)
             }
-            ViewThatFits(in: .vertical) {
+            VerticalScrollView {
                 content(session)
-                ScrollView(.vertical, showsIndicators: false) { content(session) }
+                    .frame(width: theme.metrics.historyWidth - theme.metrics.cardPadding * 2, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(GeometryReader { proxy in
+                        Color.clear
+                            .onAppear { contentHeight = proxy.size.height }
+                            .onChange(of: proxy.size.height) { _, height in contentHeight = height }
+                    })
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .environment(\.walkieTheme, theme)
+                    .environment(\.colorScheme, colorScheme)
             }
-            .frame(maxHeight: theme.metrics.historyMaxHeight)
+            .frame(height: min(contentHeight, theme.metrics.historyMaxHeight))
+            // The scroll bar sits in the card's edge padding, clear of the buttons.
+            .padding(.trailing, -theme.metrics.cardPadding)
         }
         .padding(theme.metrics.cardPadding)
         .frame(width: theme.metrics.historyWidth, alignment: .leading)
@@ -43,15 +57,15 @@ struct HistoryStateView: View {
     @ViewBuilder
     private func content(_ session: RoomSession) -> some View {
         VStack(alignment: .leading, spacing: theme.metrics.sectionSpacing) {
-            if session.confirmations.isEmpty && session.visibleThreads.isEmpty {
+            if session.pendingConfirmations.isEmpty && session.visibleThreads.isEmpty {
                 Text("Nothing pinned. Normal messages fade and are never saved.")
                     .font(theme.typography.caption)
                     .foregroundStyle(theme.colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !session.confirmations.isEmpty {
+            if !session.pendingConfirmations.isEmpty {
                 sectionTitle("Waiting for confirmation")
-                ForEach(session.confirmations) { ConfirmationRow(session: session, confirmation: $0) }
+                ForEach(session.pendingConfirmations) { ConfirmationRow(session: session, confirmation: $0) }
             }
             if !session.visibleThreads.isEmpty {
                 sectionTitle("Threads")

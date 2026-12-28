@@ -45,8 +45,8 @@ struct IconStateView: View {
         let cluster = session.clusterTeammates()
         let showControls = ui.hoveredRegion == .cluster && !ui.isDragging
 
-        HStack(spacing: theme.metrics.rowSpacing) {
-            if !ui.corner.isLeft && showControls { controls }
+        HStack(spacing: 0) {
+            if !ui.corner.isLeft { controls(shown: showControls, avatarsOnLeft: false) }
             HStack(spacing: theme.metrics.avatarSpacing) {
                 if cluster.visible.isEmpty {
                     waitingPill(code: session.room?.roomCode ?? "")
@@ -55,11 +55,12 @@ struct IconStateView: View {
                     if cluster.overflow > 0 { OverflowCircle(count: cluster.overflow) }
                 }
             }
-            if ui.corner.isLeft && showControls { controls }
+            if ui.corner.isLeft { controls(shown: showControls, avatarsOnLeft: true) }
             if session.status != .online {
                 Image(systemName: "wifi.slash")
                     .font(theme.typography.caption)
                     .foregroundStyle(theme.colors.textTertiary)
+                    .padding(.leading, theme.metrics.rowSpacing)
                     .help("Reconnecting…")
             }
         }
@@ -73,21 +74,28 @@ struct IconStateView: View {
                 .onChanged { _ in controller.dragChanged() }
                 .onEnded { _ in controller.dragEnded() }
         )
-        .animation(theme.motion.hoverAnimation, value: showControls)
     }
 
-    private var controls: some View {
+    /// Always laid out, and revealed by widening from the avatars outward, so
+    /// the avatars never move.
+    private func controls(shown: Bool, avatarsOnLeft: Bool) -> some View {
         HStack(spacing: 0) {
             IconButton(systemName: "bubble.left.and.text.bubble.right", help: "History") { controller.toggleHistory() }
             IconButton(systemName: "eye.slash", help: "Truly Locked In (hide overlay)") { controller.setLockedIn(true) }
         }
-        .opacity(theme.opacity.secondaryControls)
-        .transition(.opacity)
+        .padding(avatarsOnLeft ? .leading : .trailing, theme.metrics.rowSpacing)
+        .fixedSize()
+        .frame(width: shown ? theme.metrics.iconButtonSize * 2 + theme.metrics.rowSpacing : 0,
+               alignment: avatarsOnLeft ? .leading : .trailing)
+        .clipped()
+        .opacity(shown ? theme.opacity.secondaryControls : 0)
+        .allowsHitTesting(shown)
+        .accessibilityHidden(!shown)
     }
 
     private func waitingPill(code: String) -> some View {
         HStack(spacing: theme.metrics.rowSpacing) {
-            Image(systemName: "antenna.radiowaves.left.and.right")
+            Image(nsImage: WalkieIcon.image)
             Text(code).font(theme.typography.monoCaption)
         }
         .font(theme.typography.caption)

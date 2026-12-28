@@ -42,7 +42,7 @@ private struct OverlayContent: View {
         .onPreferenceChange(OverlayRegionsKey.self) { regions in
             MainActor.assumeIsolated { controller.updateRegions(regions) }
         }
-        .animation(theme.motion.popInAnimation, value: session.activePop?.id)
+        .animation(theme.motion.popInAnimation, value: session.activePop)
         .animation(theme.motion.toggleAnimation, value: ui.isHistoryOpen)
         .animation(theme.motion.toggleAnimation, value: ui.isInputVisible)
         .animation(theme.motion.toggleAnimation, value: corner)
@@ -63,12 +63,14 @@ private struct OverlayContent: View {
         if session.room == nil {
             if !ui.isLockedIn { s.append(.lobby) }
         } else {
-            if !ui.isLockedIn { s.append(.cluster) }
-            if ui.isInputVisible { s.append(.input) }
+            // The message takes the corner; the teammate cluster steps aside for it.
+            let isTalking = session.activePop != nil || ui.isInputVisible
             if !ui.isLockedIn {
+                if !isTalking || ui.isHistoryOpen { s.append(.cluster) }
                 if session.activePop != nil { s.append(.pop) }
-                if ui.isHistoryOpen { s.append(.history) }
             }
+            if ui.isInputVisible { s.append(.input) }
+            if !ui.isLockedIn, ui.isHistoryOpen { s.append(.history) }
         }
         return ui.corner.isTop ? s : s.reversed()
     }

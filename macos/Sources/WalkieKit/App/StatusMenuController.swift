@@ -16,8 +16,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         self.prefs = prefs
         self.item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
-        item.button?.image = NSImage(systemSymbolName: "antenna.radiowaves.left.and.right",
-                                     accessibilityDescription: "Walkie-Talkie")
+        item.button?.image = WalkieIcon.image
         menu.delegate = self
         item.menu = menu
     }

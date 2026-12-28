@@ -63,6 +63,7 @@ public final class OverlayController {
             MainActor.assumeIsolated {
                 guard let self, self.ui.isInputVisible else { return }
                 self.ui.input.reset()
+                self.session.endReply(sent: false)
                 self.ui.isInputVisible = false
                 self.removeKeyMonitor()
                 self.focus.forget()
@@ -120,7 +121,7 @@ public final class OverlayController {
     func dragChanged() {
         let mouse = NSEvent.mouseLocation
         if !ui.isDragging {
-            ui.isDragging = true
+            withAnimation(theme.motion.hoverAnimation) { ui.isDragging = true }
             dragStartMouse = mouse
             dragStartOrigin = panel.frame.origin
         }
@@ -132,7 +133,7 @@ public final class OverlayController {
     func dragEnded() {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? currentScreen()
-        ui.isDragging = false
+        withAnimation(theme.motion.hoverAnimation) { ui.isDragging = false }
         dragStartMouse = nil
         dragStartOrigin = nil
         guard let screen else { return }
@@ -179,9 +180,15 @@ public final class OverlayController {
         let interactive = hit != nil || ui.isDragging
         if panel.ignoresMouseEvents == interactive { panel.ignoresMouseEvents = !interactive }
         if ui.hoveredRegion != hit, !ui.isDragging {
-            ui.hoveredRegion = hit
-            session.setPopHovered(hit == .pop)
+            setHoveredRegion(hit)
         }
+    }
+
+    /// Hovering resizes cards. Animating the state change (rather than one view)
+    /// moves a card's size and its place in the corner stack together.
+    func setHoveredRegion(_ region: OverlayRegion?) {
+        withAnimation(theme.motion.hoverAnimation) { ui.hoveredRegion = region }
+        session.setPopHovered(region == .pop)
     }
 
     // MARK: - Visual states
@@ -200,9 +207,16 @@ public final class OverlayController {
 
     // MARK: - Input bar & focus loop
 
-    /// Global hotkey handler.
-    public func toggleInput() {
-        if ui.isInputVisible { cancelInput() } else { showInput(reply: nil) }
+    /// Global hotkey handler: confirm a pinned confirmation, reply to the
+    /// message on screen, or start a new one. Pressing it again closes the bar.
+    public func summon() {
+        if ui.isInputVisible { return cancelInput() }
+        switch session.summonAction {
+        case .confirm(let id): session.confirm(id)
+        case .reply(let target): showInput(reply: target)
+        case .compose: showInput(reply: nil)
+        case .ignore: break
+        }
     }
 
     public func showInput(reply: ReplyTarget?) {
@@ -216,6 +230,7 @@ public final class OverlayController {
         }
         ui.input.prepare(reply: reply, maxChars: session.limits.maxMessageChars, members: session.teammates)
         ui.isInputVisible = true
+        if let reply { session.beginReply(to: reply) } else { session.endReply(sent: false) }
         takeKeyboardFocus()
         installKeyMonitor()
     }
@@ -223,6 +238,7 @@ public final class OverlayController {
     /// Esc: clear the text, close the bar, return focus.
     public func cancelInput() {
         ui.input.reset()
+        session.endReply(sent: false)
         closeInput()
     }
 
@@ -233,6 +249,7 @@ public final class OverlayController {
                                    replyTo: input.replyTarget)
         switch outcome {
         case .sent:
+            session.endReply(sent: true)
             input.reset()
             closeInput()
         case .empty:
@@ -245,6 +262,9 @@ public final class OverlayController {
             input.feedback = "Not connected. Retrying…"
         }
     }
+
+    /// The live text editor behind the input bar while it has focus.
+    var inputEditor: NSTextView? { panel?.firstResponder as? NSTextView }
 
     private func takeKeyboardFocus() {
         panel.allowsKey = true
@@ -292,7 +312,7 @@ public final class OverlayController {
             }
             return true
         case kVK_Tab:
-            if input.hasSuggestions { input.acceptSuggestion() }
+            if input.hasSuggestions { input.acceptSuggestion() } else if !event.isARepeat { input.toggleConfirmation() }
             return true
         case kVK_DownArrow where input.hasSuggestions:
             input.moveSelection(1)

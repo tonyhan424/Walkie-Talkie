@@ -22,6 +22,18 @@ public struct PendingThreadClose: Equatable, Sendable {
     public let deadline: Date
 }
 
+/// What the summon hotkey does right now.
+public enum SummonAction: Equatable, Sendable {
+    /// A confirmation is pinned: confirm it.
+    case confirm(MessageID)
+    /// A message is showing: reply to it.
+    case reply(ReplyTarget)
+    /// Nothing to answer: write a new message.
+    case compose
+    /// The card is showing "Confirmed" on its way out: ignore a repeated press.
+    case ignore
+}
+
 /// The messaging engine: room state, pop arbitration, cooldown and the
 /// close-with-undo flow. It only speaks `RoomTransport` and `AuthProvider`,
 /// and knows nothing about AppKit or SwiftUI.
@@ -44,6 +56,8 @@ public final class RoomSession {
     public private(set) var isJoining = false
     public private(set) var pops = PopArbiter()
     public private(set) var fade: FadeTimer?
+    /// The confirmation you just confirmed, while its card shows "Confirmed".
+    public private(set) var confirmedPopId: MessageID?
 
     /// Locked in: no pops are shown; state keeps updating in the background.
     public var isSuppressed = false {
@@ -59,16 +73,20 @@ public final class RoomSession {
     @ObservationIgnored private let auth: AuthProvider
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let undoWindow: TimeInterval
+    @ObservationIgnored private let confirmedHold: TimeInterval
     @ObservationIgnored public var fadeDuration: () -> TimeInterval
     /// Called when someone @mentions you (the app plays a quiet tick if enabled).
     @ObservationIgnored public var onMention: (() -> Void)?
 
     @ObservationIgnored private var fadeTask: Task<Void, Never>?
     @ObservationIgnored private var undoTask: Task<Void, Never>?
+    @ObservationIgnored private var confirmedTask: Task<Void, Never>?
     @ObservationIgnored private var joinIntent: JoinIntent?
     /// Local clock minus server clock, applied to server deadlines (cooldowns).
     @ObservationIgnored private var clockOffset: TimeInterval = 0
     @ObservationIgnored private var isPopHovered = false
+    /// You are replying to the visible pop: it neither fades nor gets replaced.
+    @ObservationIgnored private var isPopHeld = false
     @ObservationIgnored private var localPresence: Presence = .active
 
     private struct JoinIntent {
@@ -81,11 +99,13 @@ public final class RoomSession {
                 auth: AuthProvider,
                 fadeDuration: @escaping () -> TimeInterval = { AppConstants.defaultFadeDuration },
                 undoWindow: TimeInterval = AppConstants.threadUndoWindow,
+                confirmedHold: TimeInterval = AppConstants.confirmedPopHold,
                 now: @escaping () -> Date = Date.init) {
         self.transport = transport
         self.auth = auth
         self.fadeDuration = fadeDuration
         self.undoWindow = undoWindow
+        self.confirmedHold = confirmedHold
         self.now = now
         transport.onEvent = { [weak self] event in self?.handle(event) }
     }
@@ -96,8 +116,22 @@ public final class RoomSession {
     public var teammates: [Member] { members.filter { $0.userId != selfId } }
     public var activePop: ActivePop? { isSuppressed ? nil : pops.current }
 
-    /// Threads to list in the History window (a thread being closed is hidden locally).
-    public var visibleThreads: [MiniThread] { threads.filter { $0.id != pendingClose?.threadId } }
+    public var summonAction: SummonAction {
+        guard let pop = activePop else { return .compose }
+        if case .confirmation(let c) = pop.content {
+            return c.id == confirmedPopId ? .ignore : .confirm(c.id)
+        }
+        return pop.replyTarget.map(SummonAction.reply) ?? .compose
+    }
+
+    /// Confirmations still waiting on someone, newest first, for the History window.
+    public var pendingConfirmations: [PendingConfirmation] { confirmations.sorted { $0.createdAt > $1.createdAt } }
+
+    /// Threads for the History window, latest activity first (a thread being closed is hidden locally).
+    public var visibleThreads: [MiniThread] {
+        func lastActivity(_ t: MiniThread) -> Date { t.replies.last?.sentAt ?? t.createdAt }
+        return threads.filter { $0.id != pendingClose?.threadId }.sorted { lastActivity($0) > lastActivity($1) }
+    }
 
     public func member(_ id: UserID) -> Member? { members.first { $0.userId == id } }
 
@@ -204,7 +238,23 @@ public final class RoomSession {
         guard confirmations[index].awaitsConfirmation(from: selfId) else { return }
         confirmations[index].confirmedUserIds.append(selfId)
         transport.send(.confirmMessage(messageId: messageId))
-        if pops.remove(id: messageId) { popChanged() }
+        guard activePop?.id == messageId else {
+            if pops.remove(id: messageId) { popChanged() }
+            return
+        }
+        // Show "Confirmed" briefly before the card goes away.
+        confirmedPopId = messageId
+        confirmedTask = Task { [weak self, confirmedHold] in
+            try? await Task.sleep(for: .seconds(confirmedHold))
+            guard !Task.isCancelled, let self, self.confirmedPopId == messageId else { return }
+            self.confirmedPopId = nil
+            self.removeConfirmationPop(messageId)
+        }
+    }
+
+    private func removeConfirmationPop(_ id: MessageID) {
+        guard id != confirmedPopId else { return } // the "Confirmed" timer removes it
+        if pops.remove(id: id) { popChanged() }
     }
 
     // MARK: Pops
@@ -212,8 +262,27 @@ public final class RoomSession {
     public func setPopHovered(_ hovered: Bool) {
         guard hovered != isPopHovered else { return }
         isPopHovered = hovered
+        refreshFade()
+    }
+
+    /// Keep the visible pop on screen while you reply to it.
+    public func beginReply(to target: ReplyTarget) {
+        isPopHeld = activePop?.replyTarget?.root.id == target.root.id
+        refreshFade()
+    }
+
+    /// `sent` restarts the countdown so there is time to see your own reply land.
+    public func endReply(sent: Bool) {
+        guard isPopHeld else { return }
+        isPopHeld = false
+        if sent { popChanged() } else { refreshFade() }
+    }
+
+    private var isFadePaused: Bool { isPopHovered || isPopHeld }
+
+    private func refreshFade() {
         guard var timer = fade else { return }
-        if hovered {
+        if isFadePaused {
             timer.pause(at: now())
             fade = timer
             fadeTask?.cancel()
@@ -231,7 +300,7 @@ public final class RoomSession {
     private func offer(_ pop: ActivePop) {
         if isSuppressed && pop.priority != .confirmation { return }
         if pop.priority == .mention { onMention?() }
-        if pops.offer(pop) { popChanged() }
+        if pops.offer(pop, holding: isPopHeld || confirmedPopId != nil) { popChanged() }
     }
 
     private func popChanged() {
@@ -241,9 +310,9 @@ public final class RoomSession {
             return
         }
         var timer = FadeTimer(duration: fadeDuration(), startingAt: now())
-        if isPopHovered { timer.pause(at: now()) }
+        if isFadePaused { timer.pause(at: now()) }
         fade = timer
-        if !isPopHovered { scheduleFade() }
+        if !isFadePaused { scheduleFade() }
     }
 
     private func scheduleFade() {
@@ -349,17 +418,22 @@ public final class RoomSession {
             upsert(change.confirmation)
         case .confirmationResolved(let id):
             confirmations.removeAll { $0.id == id }
-            if pops.remove(id: id) { popChanged() }
+            removeConfirmationPop(id)
         case .threadUpdated(let change):
             upsert(change.thread)
-            if let reply = change.reply, reply.senderId != selfId, change.thread.id != pendingClose?.threadId {
-                offer(.forThreadReply(thread: change.thread, reply: reply))
+            if let reply = change.reply, change.thread.id != pendingClose?.threadId {
+                let pop = ActivePop.forThread(change.thread)
+                if reply.senderId != selfId {
+                    offer(pop)
+                } else if pops.update(pop) { // your own reply only joins a card that is already up
+                    popChanged()
+                }
             }
         case .threadClosed(let threadId, _):
             threads.removeAll { $0.id == threadId }
             if pendingClose?.threadId == threadId { undoCloseThread() }
             for pop in [pops.current].compactMap({ $0 }) + pops.queue {
-                if case .threadReply(let id, _, _) = pop.content, id == threadId, pops.remove(id: pop.id) { popChanged() }
+                if case .thread(let t) = pop.content, t.id == threadId, pops.remove(id: pop.id) { popChanged() }
             }
         case .heartbeatAck, .unknown:
             break
@@ -383,7 +457,7 @@ public final class RoomSession {
         // Reconnects should rejoin the same room rather than create another.
         joinIntent?.code = snap.room.roomCode
         joinIntent?.create = false
-        if isNewRoom { pops.reset(); popChanged() }
+        if isNewRoom { resetPops() }
         for c in snap.confirmations where c.awaitsConfirmation(from: snap.selfMember.userId) {
             offer(.forConfirmation(c))
         }
@@ -408,7 +482,7 @@ public final class RoomSession {
 
     private func upsert(_ c: PendingConfirmation) {
         if let i = confirmations.firstIndex(where: { $0.id == c.id }) { confirmations[i] = c } else { confirmations.append(c) }
-        if let selfId, c.hasConfirmed(selfId), pops.remove(id: c.id) { popChanged() }
+        if let selfId, c.hasConfirmed(selfId) { removeConfirmationPop(c.id) }
     }
 
     private func upsert(_ t: MiniThread) {
@@ -439,9 +513,16 @@ public final class RoomSession {
         confirmations = []
         threads = []
         undoCloseThread()
+        resetPops()
+        isJoining = false
+    }
+
+    private func resetPops() {
+        confirmedTask?.cancel()
+        confirmedPopId = nil
+        isPopHeld = false
         pops.reset()
         popChanged()
-        isJoining = false
     }
 
     /// Clears the last error banner.

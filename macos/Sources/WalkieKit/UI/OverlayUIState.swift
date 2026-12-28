@@ -19,7 +19,7 @@ public final class OverlayUIState {
     }
 }
 
-/// The single-line input bar: text, @mention autocomplete, reply target.
+/// The input bar: text (wraps, but never contains line breaks), @mention autocomplete, reply target.
 @MainActor
 @Observable
 public final class InputBarModel {
@@ -53,10 +53,26 @@ public final class InputBarModel {
 
     /// Enforces the character cap as you type (the server enforces it again).
     public func setText(_ newValue: String) {
-        let singleLine = newValue.replacingOccurrences(of: "\n", with: " ")
-        text = String(singleLine.prefix(maxChars))
+        text = Self.capped(newValue.replacingOccurrences(of: "\n", with: " "), replacing: text, max: maxChars)
         feedback = nil
         refreshSuggestions()
+    }
+
+    /// Fits an edit under the cap. Text added to a message is trimmed to the room
+    /// left, so typing in the middle never pushes the end of the message off.
+    static func capped(_ new: String, replacing old: String, max: Int) -> String {
+        guard new.count > max else { return new }
+        let prefix = new.commonPrefix(with: old)
+        let tail = old.dropFirst(prefix.count)
+        guard old.count <= max, new.dropFirst(prefix.count).hasSuffix(tail) else { return String(new.prefix(max)) }
+        let added = new.dropFirst(prefix.count).dropLast(tail.count)
+        return prefix + added.prefix(max - old.count) + tail
+    }
+
+    /// Replies cannot be confirmations, so this only applies to new messages.
+    public func toggleConfirmation() {
+        guard replyTarget == nil else { return }
+        requiresConfirmation.toggle()
     }
 
     public func moveSelection(_ delta: Int) {

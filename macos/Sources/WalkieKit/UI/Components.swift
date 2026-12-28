@@ -58,13 +58,14 @@ struct IconButton: View {
     let systemName: String
     var help: String = ""
     var tint: Color?
+    var font: Font?
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(theme.typography.caption)
+                .font(font ?? theme.typography.caption)
                 .foregroundStyle(tint ?? theme.colors.textSecondary)
                 .frame(width: theme.metrics.iconButtonSize, height: theme.metrics.iconButtonSize)
                 .background(
@@ -85,6 +86,8 @@ struct PillButton: View {
     let title: String
     var systemImage: String?
     var tint: Color?
+    /// Solid background instead of the usual control fill.
+    var fill: Color?
     let action: () -> Void
     @State private var hovering = false
 
@@ -100,7 +103,7 @@ struct PillButton: View {
             .padding(.vertical, theme.metrics.rowSpacing * 0.6)
             .background(
                 RoundedRectangle(cornerRadius: theme.metrics.controlCornerRadius, style: .continuous)
-                    .fill(hovering ? theme.colors.controlFillHover : theme.colors.controlFill)
+                    .fill(fill ?? (hovering ? theme.colors.controlFillHover : theme.colors.controlFill))
             )
             .contentShape(Rectangle())
         }
