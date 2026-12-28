@@ -9,7 +9,7 @@ const quiet = { info() {}, warn() {}, error: console.error };
 
 before(async () => {
   server = buildServer({
-    config: { port: 0, host: '127.0.0.1', sendCooldownMs: 300, maxMessageChars: 20, emptyRoomTtlMs: 50 },
+    config: { port: 0, host: '127.0.0.1', maxMessageChars: 20, emptyRoomTtlMs: 50, replyWindowMs: 200 },
     logger: quiet,
   });
   const addr = await server.listen();
@@ -19,8 +19,8 @@ before(async () => {
 after(async () => { await server.close(); });
 
 /** Test client that buffers frames and lets tests await a specific event type. */
-async function client(displayName) {
-  const ws = new WebSocket(url);
+async function client(displayName, to = url) {
+  const ws = new WebSocket(to);
   const inbox = [];
   const waiters = [];
   ws.on('message', (raw) => {
@@ -53,7 +53,11 @@ async function client(displayName) {
 }
 
 async function room(...names) {
-  const [first, ...rest] = await Promise.all(names.map(client));
+  const [first, ...rest] = await Promise.all(names.map((n) => client(n)));
+  return join(first, rest);
+}
+
+async function join(first, rest) {
   first.send('join_room', { create: true, auth: { provider: 'anonymous', displayName: first.displayName } });
   const joined = (await first.next('room_joined')).data;
   first.self = joined.self;
@@ -80,7 +84,7 @@ test('normal message is broadcast to others only, not to the sender', async () =
   const { clients: [a, b, c] } = await room('A', 'B', 'C');
   a.send('send_message', { text: '  hello   team ', mentions: [b.self.userId, 'usr_bogus'] });
   const ack = await a.next('send_ack');
-  assert.ok(ack.data.cooldownUntil > Date.now());
+  assert.equal(ack.data.message.text, 'hello team');
   const mb = await b.next('message');
   const mc = await c.next('message');
   assert.equal(mb.data.message.text, 'hello team');
@@ -91,19 +95,17 @@ test('normal message is broadcast to others only, not to the sender', async () =
   [a, b, c].forEach((x) => x.close());
 });
 
-test('character cap and cooldown are enforced server-side', async () => {
+test('character cap is enforced and messages can be sent back to back', async () => {
   const { clients: [a, b] } = await room('A', 'B');
   a.send('send_message', { text: 'x'.repeat(21) });
   assert.equal((await a.next('error')).data.code, 'too_long');
   a.send('send_message', { text: '👍🏽'.repeat(20) }); // 20 graphemes is allowed
   await a.next('send_ack');
   a.send('send_message', { text: 'again' });
-  const err = await a.next('error');
-  assert.equal(err.data.code, 'cooldown');
-  assert.ok(err.data.retryAfterMs > 0 && err.data.retryAfterMs <= 300);
-  await sleep(320);
-  a.send('send_message', { text: 'again' });
+  a.send('send_message', { text: 'and again' });
   await a.next('send_ack');
+  await a.next('send_ack');
+  await a.nothing('error');
   a.close(); b.close();
 });
 
@@ -150,7 +152,6 @@ test('reply promotes a message into a thread; close deletes it and broadcasts a 
   assert.equal(created.data.thread.replies.length, 1);
   await b.next('send_ack');
 
-  await sleep(320);
   c.send('reply_thread', { messageId: msg.id, text: 'me too' });
   const second = await a.next('thread_updated', (x) => x.reason === 'reply');
   assert.equal(second.data.thread.id, created.data.thread.id);
@@ -174,6 +175,102 @@ test('reply promotes a message into a thread; close deletes it and broadcasts a 
   b.send('reply_thread', { threadId: created.data.thread.id, text: 'hm' });
   assert.equal((await b.next('error')).data.code, 'not_found');
   [a, b, c, d].forEach((x) => x.close());
+});
+
+test('a confirmation can be replied to after everyone confirmed, even long after it was sent', async () => {
+  const { clients: [a, b] } = await room('A', 'B');
+  a.send('send_message', { text: 'deploy ok?', requiresConfirmation: true });
+  const msg = (await b.next('message')).data.message;
+  await sleep(250); // past replyWindowMs
+  b.send('confirm_message', { messageId: msg.id });
+  await b.next('confirmation_resolved');
+  b.send('reply_thread', { messageId: msg.id, text: 'done' });
+  assert.equal((await a.next('thread_updated')).data.thread.root.id, msg.id);
+  a.close(); b.close();
+});
+
+test('a thread reply can ask for confirmation', async () => {
+  const { clients: [a, b, c] } = await room('A', 'B', 'C');
+  a.send('send_message', { text: 'release today?' });
+  const root = (await b.next('message')).data.message;
+  await c.next('message');
+  b.send('reply_thread', { messageId: root.id, text: 'freeze main?', requiresConfirmation: true });
+
+  const { thread, reply } = (await a.next('thread_updated')).data;
+  assert.equal(reply.requiresConfirmation, true);
+  const ask = (await a.next('message')).data.message;
+  assert.equal(ask.kind, 'confirmation');
+  assert.equal(ask.id, reply.id);
+  assert.equal(ask.threadId, thread.id);
+  assert.equal((await b.next('send_ack')).data.message.id, reply.id);
+  await b.nothing('message');
+
+  // Answering the confirmation stays in the same thread.
+  c.send('reply_thread', { messageId: ask.id, text: 'why?' });
+  const next = (await a.next('thread_updated')).data;
+  assert.equal(next.thread.id, thread.id);
+  assert.equal(next.thread.replies.length, 2);
+  assert.equal(next.reply.requiresConfirmation, undefined);
+
+  // Closing the thread does not cancel the ask.
+  a.send('close_thread', { threadId: thread.id });
+  await a.next('thread_closed');
+  a.send('confirm_message', { messageId: ask.id });
+  c.send('confirm_message', { messageId: ask.id });
+  assert.equal((await b.next('confirmation_resolved')).data.messageId, ask.id);
+  [a, b, c].forEach((x) => x.close());
+});
+
+test('quiet threads clear for everyone, but not while a confirmation in them is pending', async () => {
+  const own = buildServer({ config: { port: 0, host: '127.0.0.1', threadTtlMs: 200 }, logger: quiet });
+  const { port } = await own.listen();
+  const to = `ws://127.0.0.1:${port}/ws`;
+  const { clients: [a, b] } = await join(await client('A', to), [await client('B', to)]);
+
+  a.send('send_message', { text: 'lunch?' });
+  const root = (await b.next('message')).data.message;
+  b.send('reply_thread', { messageId: root.id, text: 'yes' });
+  const { thread } = (await a.next('thread_updated')).data;
+  await sleep(120);
+  b.send('reply_thread', { threadId: thread.id, text: 'noon' });
+  await a.nothing('thread_closed', 120); // the reply restarted the countdown
+  assert.equal((await b.next('thread_closed')).data.threadId, thread.id);
+  await a.next('thread_closed');
+  await a.nothing('message', 20); // no "deleted thread" note
+
+  // A reply that was being typed as it cleared brings the conversation back.
+  a.send('reply_thread', { threadId: thread.id, text: 'ok?', requiresConfirmation: true });
+  const back = (await b.next('thread_updated', (x) => x.reply.text === 'ok?')).data;
+  assert.equal(back.thread.replies.length, 3);
+  await b.nothing('thread_closed', 300);
+  b.send('confirm_message', { messageId: back.reply.id });
+  assert.equal((await b.next('thread_closed')).data.threadId, thread.id);
+  a.close(); b.close();
+  await own.close();
+});
+
+test('a whole room sending, replying and confirming at once loses nothing', async () => {
+  const names = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const { clients } = await room(...names);
+  const [a, ...others] = clients;
+  a.send('send_message', { text: 'ready?', requiresConfirmation: true });
+  const root = (await others[0].next('message')).data.message;
+
+  others.forEach((c) => { c.send('reply_thread', { messageId: root.id, text: c.displayName }); });
+  others.forEach((c) => { c.send('confirm_message', { messageId: root.id }); });
+  const last = (await a.next('thread_updated', (x) => x.thread.replies.length === others.length)).data.thread;
+  assert.deepEqual(last.replies.map((r) => r.text).sort(), names.slice(1));
+  await a.next('confirmation_resolved');
+
+  clients.forEach((c) => { for (let i = 0; i < 5; i += 1) c.send('send_message', { text: `${c.displayName}${i}` }); });
+  for (const c of others) {
+    for (let i = 0; i < 5; i += 1) {
+      // Each person's messages arrive once and in order.
+      const m = (await c.next('message', (x) => x.message.senderName === 'A' && x.message.kind === 'normal')).data.message;
+      assert.equal(m.text, `A${i}`);
+    }
+  }
+  clients.forEach((x) => x.close());
 });
 
 test('presence updates fan out and leaving notifies the room', async () => {

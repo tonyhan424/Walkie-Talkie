@@ -16,6 +16,7 @@ public final class OverlayController {
     private var regions: [OverlayRegion: CGRect] = [:]
     private var mouseMonitors: [Any] = []
     private var keyMonitor: Any?
+    private var sentNoteTask: Task<Void, Never>?
     private var screenObserver: NSObjectProtocol?
     private var resignKeyObserver: NSObjectProtocol?
     private var targetScreen: NSScreen?
@@ -27,6 +28,7 @@ public final class OverlayController {
         self.prefs = prefs
         self.ui = OverlayUIState(corner: prefs.snappedCorner, isLockedIn: prefs.isLockedIn)
         session.isSuppressed = prefs.isLockedIn
+        session.onSendFailed = { [weak self] in self?.sendFailed($0, $1) }
     }
 
     private var theme: WalkieTheme { ThemeRegistry.theme(id: prefs.activeThemeID, scale: prefs.uiScale) }
@@ -229,6 +231,7 @@ public final class OverlayController {
             return
         }
         ui.input.prepare(reply: reply, maxChars: session.limits.maxMessageChars, members: session.teammates)
+        ui.sentNote = nil
         ui.isInputVisible = true
         if let reply { session.beginReply(to: reply) } else { session.endReply(sent: false) }
         takeKeyboardFocus()
@@ -245,21 +248,40 @@ public final class OverlayController {
     private func submit(asConfirmation: Bool) {
         let input = ui.input
         let outcome = session.send(input.text,
-                                   requiresConfirmation: asConfirmation && input.replyTarget == nil,
+                                   requiresConfirmation: asConfirmation,
                                    replyTo: input.replyTarget)
         switch outcome {
         case .sent:
             session.endReply(sent: true)
+            showNote(SentNote(text: input.text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                     for: AppConstants.sentNoteDuration)
             input.reset()
             closeInput()
         case .empty:
             cancelInput()
         case .tooLong(let limit):
             input.feedback = "Keep it under \(limit) characters."
-        case .coolingDown(let remaining):
-            input.feedback = "Cooling down… \(Int(remaining.rounded(.up)))s"
         case .notInRoom:
             input.feedback = "Not connected. Retrying…"
+        }
+    }
+
+    /// Purely visual: focus is already back in your app while it plays.
+    private func showNote(_ note: SentNote, for duration: TimeInterval) {
+        ui.sentNote = note
+        sentNoteTask?.cancel()
+        sentNoteTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled else { return }
+            self?.ui.sentNote = nil
+        }
+    }
+
+    private func sendFailed(_ text: String, _ reason: String) {
+        if ui.isInputVisible {
+            ui.input.feedback = "Your last message was not sent. \(reason)" // don't cover what you are typing now
+        } else {
+            showNote(SentNote(text: text, failure: reason), for: AppConstants.failedNoteDuration)
         }
     }
 

@@ -8,6 +8,8 @@ public final class OverlayUIState {
     public var corner: ScreenCorner
     public var isHistoryOpen = false
     public var isInputVisible = false
+    /// The message you just sent, while it flies off and leaves "Sent" behind.
+    public var sentNote: SentNote?
     public var hoveredRegion: OverlayRegion?
     public var isDragging = false
     public var isLockedIn: Bool
@@ -16,6 +18,18 @@ public final class OverlayUIState {
     public init(corner: ScreenCorner, isLockedIn: Bool) {
         self.corner = corner
         self.isLockedIn = isLockedIn
+    }
+}
+
+public struct SentNote: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    public let text: String
+    /// Why the message did not reach the room; nil when it did.
+    public let failure: String?
+
+    public init(text: String, failure: String? = nil) {
+        self.text = text
+        self.failure = failure
     }
 }
 
@@ -41,12 +55,14 @@ public final class InputBarModel {
     public var hasSuggestions: Bool { !suggestions.isEmpty }
 
     public func prepare(reply: ReplyTarget?, maxChars: Int, members: [Member]) {
-        if reply != replyTarget { text = "" }
+        if reply != replyTarget {
+            text = ""
+            requiresConfirmation = false
+        }
         replyTarget = reply
         self.maxChars = maxChars
         self.members = members
         feedback = nil
-        if reply != nil { requiresConfirmation = false }
         refreshSuggestions()
         focusRequest += 1
     }
@@ -69,11 +85,7 @@ public final class InputBarModel {
         return prefix + added.prefix(max - old.count) + tail
     }
 
-    /// Replies cannot be confirmations, so this only applies to new messages.
-    public func toggleConfirmation() {
-        guard replyTarget == nil else { return }
-        requiresConfirmation.toggle()
-    }
+    public func toggleConfirmation() { requiresConfirmation.toggle() }
 
     public func moveSelection(_ delta: Int) {
         guard !suggestions.isEmpty else { return }

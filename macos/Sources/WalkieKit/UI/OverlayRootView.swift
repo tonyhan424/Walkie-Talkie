@@ -45,6 +45,7 @@ private struct OverlayContent: View {
         .animation(theme.motion.popInAnimation, value: session.activePop)
         .animation(theme.motion.toggleAnimation, value: ui.isHistoryOpen)
         .animation(theme.motion.toggleAnimation, value: ui.isInputVisible)
+        .animation(theme.motion.toggleAnimation, value: ui.sentNote)
         .animation(theme.motion.toggleAnimation, value: corner)
     }
 
@@ -64,12 +65,13 @@ private struct OverlayContent: View {
             if !ui.isLockedIn { s.append(.lobby) }
         } else {
             // The message takes the corner; the teammate cluster steps aside for it.
-            let isTalking = session.activePop != nil || ui.isInputVisible
+            let showsInput = ui.isInputVisible || ui.sentNote != nil
+            let isTalking = session.activePop != nil || showsInput
             if !ui.isLockedIn {
                 if !isTalking || ui.isHistoryOpen { s.append(.cluster) }
                 if session.activePop != nil { s.append(.pop) }
             }
-            if ui.isInputVisible { s.append(.input) }
+            if showsInput { s.append(.input) }
             if !ui.isLockedIn, ui.isHistoryOpen { s.append(.history) }
         }
         return ui.corner.isTop ? s : s.reversed()
@@ -80,7 +82,15 @@ private struct OverlayContent: View {
         switch section {
         case .lobby: LobbyView(controller: controller)
         case .cluster: IconStateView(controller: controller)
-        case .input: InputBarView(controller: controller)
+        case .input:
+            // The sent note takes over the input bar's place without a cross-fade.
+            ZStack {
+                if let note = controller.ui.sentNote {
+                    NoteView(note: note).id(note.id).transition(.identity)
+                } else {
+                    InputBarView(controller: controller).transition(.identity)
+                }
+            }
         case .pop:
             if let pop = session.activePop {
                 MessagePopView(controller: controller, pop: pop).id(pop.id)

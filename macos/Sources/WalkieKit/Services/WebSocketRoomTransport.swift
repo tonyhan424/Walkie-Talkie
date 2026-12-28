@@ -46,10 +46,9 @@ public final class WebSocketRoomTransport: RoomTransport {
     public func send(_ event: ClientEvent) {
         guard state == .connected, let task else { return }
         guard let data = try? event.encoded(), let json = String(data: data, encoding: .utf8) else { return }
-        Task {
-            // Failures surface through the receive loop, which triggers a reconnect.
-            try? await task.send(.string(json))
-        }
+        // Called directly, not from a Task, so quick messages leave in the order they were written.
+        // Failures surface through the receive loop, which triggers a reconnect.
+        task.send(.string(json)) { _ in }
     }
 
     // MARK: - Lifecycle
@@ -64,7 +63,8 @@ public final class WebSocketRoomTransport: RoomTransport {
         let gen = generation
         state = .connecting
         let task = session.webSocketTask(with: url)
-        task.maximumMessageSize = 64 * 1024
+        // Joining a room delivers every open thread at once. Going over this drops the connection.
+        task.maximumMessageSize = 4 * 1024 * 1024
         self.task = task
         task.resume()
 

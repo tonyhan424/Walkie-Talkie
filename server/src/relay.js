@@ -20,6 +20,10 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
   const router = new EventRouter({ logger });
   /** roomId -> timeout handle for deleting empty rooms */
   const emptyRoomTimers = new Map();
+  /** threadId -> timeout handle for clearing quiet threads */
+  const threadTimers = new Map();
+  /** threadId -> thread that just cleared; a reply already being typed brings it back */
+  const clearedThreads = new Map();
 
   // ---------- helpers ----------
 
@@ -38,18 +42,6 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
       });
     }
     return text;
-  };
-
-  /** Throws if the user is cooling down, otherwise starts a new cooldown and returns its end. */
-  const takeCooldown = async (roomId, userId) => {
-    const t = now();
-    const until = await repo.getCooldownUntil(roomId, userId);
-    if (until > t) {
-      throw new ProtocolError(ErrorCodes.COOLDOWN, 'Slow down a little', { retryAfterMs: until - t, cooldownUntil: until });
-    }
-    const next = t + config.sendCooldownMs;
-    await repo.setCooldownUntil(roomId, userId, next);
-    return next;
   };
 
   const markActive = async (roomId, userId) => {
@@ -83,6 +75,32 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
     emptyRoomTimers.set(roomId, timer);
   };
 
+  const setThreadTimer = (threadId, ms, onFire) => {
+    clearTimeout(threadTimers.get(threadId));
+    const timer = setTimeout(() => {
+      threadTimers.delete(threadId);
+      Promise.resolve(onFire()).catch((err) => logger.error?.('[relay] clearing a thread failed', err));
+    }, ms);
+    timer.unref?.();
+    threadTimers.set(threadId, timer);
+  };
+
+  /** (Re)start the countdown that clears a thread from everyone's History. */
+  const scheduleThreadClear = (roomId, threadId) => {
+    setThreadTimer(threadId, config.threadTtlMs, async () => {
+      const thread = await repo.getThread(roomId, threadId);
+      if (!thread) return;
+      const isPending = (await repo.listConfirmations(roomId))
+        .some(({ message }) => message.threadId === threadId || message.id === thread.root.id);
+      if (isPending) return scheduleThreadClear(roomId, threadId);
+      await repo.deleteThread(roomId, threadId);
+      clearedThreads.set(threadId, thread);
+      setThreadTimer(threadId, config.replyWindowMs, () => clearedThreads.delete(threadId));
+      // Nobody closed it, so there is no "deleted thread" note and closedBy is empty.
+      hub.publish(roomId, { type: ServerEvents.THREAD_CLOSED, data: { threadId, closedBy: '' } });
+    });
+  };
+
   const createUniqueRoom = async () => {
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const roomCode = newRoomCode(config.roomCodeLength, config.roomCodeAlphabet);
@@ -113,8 +131,22 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
       : expected.every((id) => c.confirmedUserIds.includes(id));
     if (!done) return false;
     await repo.deleteConfirmation(roomId, c.message.id);
+    // Keep it repliable for a while: people often answer right after confirming.
+    await repo.putRecentMessage(roomId, c.message, config.replyWindowMs);
     hub.publish(roomId, { type: ServerEvents.CONFIRMATION_RESOLVED, data: { messageId: c.message.id } });
     return true;
+  };
+
+  /** Start tracking who has confirmed `message`: everyone in the room now, except its sender. */
+  const trackConfirmation = async (roomId, message) => {
+    const expectedUserIds = (await repo.listMembers(roomId)).map((m) => m.userId).filter((id) => id !== message.senderId);
+    await repo.putConfirmation(roomId, {
+      message,
+      expectedUserIds,
+      confirmedUserIds: [],
+      createdAt: message.sentAt,
+      expiresAt: message.sentAt + config.confirmationTtlMs,
+    });
   };
 
   const dropFromPendingConfirmations = async (roomId, userId) => {
@@ -192,8 +224,9 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
       members: (await repo.listMembers(room.roomId)).map(publicMember),
       confirmations: (await repo.listConfirmations(room.roomId)).map(confirmationView),
       threads: await repo.listThreads(room.roomId),
-      limits: { maxMessageChars: config.maxMessageChars, sendCooldownMs: config.sendCooldownMs },
-      cooldownUntil: await repo.getCooldownUntil(room.roomId, identity.userId),
+      // There is no send cooldown. Older app builds still require the cooldown fields here and in send_ack.
+      limits: { maxMessageChars: config.maxMessageChars, sendCooldownMs: 0 },
+      cooldownUntil: 0,
       serverTime: t,
     }, requestId);
   });
@@ -220,7 +253,6 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
   router.on(ClientEvents.SEND_MESSAGE, async (conn, data, { requestId }) => {
     const roomId = requireRoom(conn);
     const text = validateText(data.text);
-    const cooldownUntil = await takeCooldown(roomId, conn.userId);
     const requiresConfirmation = data.requiresConfirmation === true;
     const sender = await markActive(roomId, conn.userId);
 
@@ -235,23 +267,14 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
       sentAt: now(),
     };
 
-    if (requiresConfirmation) {
-      const expectedUserIds = (await repo.listMembers(roomId)).map((m) => m.userId).filter((id) => id !== conn.userId);
-      await repo.putConfirmation(roomId, {
-        message,
-        expectedUserIds,
-        confirmedUserIds: [],
-        createdAt: message.sentAt,
-        expiresAt: message.sentAt + config.confirmationTtlMs,
-      });
-    }
+    if (requiresConfirmation) await trackConfirmation(roomId, message);
     await repo.putRecentMessage(roomId, message, config.replyWindowMs);
 
     hub.publish(roomId, { type: ServerEvents.MESSAGE, data: { message } }, { exceptUserId: conn.userId });
     conn.send(ServerEvents.SEND_ACK, {
       clientMessageId: typeof data.clientMessageId === 'string' ? data.clientMessageId : null,
       message,
-      cooldownUntil,
+      cooldownUntil: 0,
     }, requestId);
     if (sender) {
       hub.publish(roomId, {
@@ -284,8 +307,11 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
     if (!data.threadId && !data.messageId) throw new ProtocolError(ErrorCodes.BAD_REQUEST, 'threadId or messageId is required');
     const text = validateText(data.text);
 
-    // Resolve the target before taking the cooldown so a stale reply does not cost a send.
     let thread = data.threadId ? await repo.getThread(roomId, data.threadId) : null;
+    if (!thread && clearedThreads.get(data.threadId)?.roomId === roomId) {
+      thread = clearedThreads.get(data.threadId);
+      clearedThreads.delete(data.threadId);
+    }
     let created = false;
     if (!thread && data.messageId) {
       thread = await repo.findThreadByRootMessage(roomId, data.messageId);
@@ -296,13 +322,17 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
         if (!root || root.kind === MessageKinds.SYSTEM) {
           throw new ProtocolError(ErrorCodes.NOT_FOUND, 'That message has already faded and can no longer be replied to');
         }
-        thread = { id: newId('thr'), roomId, root, replies: [], createdAt: now(), createdBy: conn.userId };
-        created = true;
+        // Answering a confirmation that was itself sent in a thread continues that thread.
+        thread = root.threadId ? await repo.getThread(roomId, root.threadId) : null;
+        if (!thread) {
+          thread = { id: newId('thr'), roomId, root, replies: [], createdAt: now(), createdBy: conn.userId };
+          created = true;
+        }
       }
     }
     if (!thread) throw new ProtocolError(ErrorCodes.NOT_FOUND, 'That thread was closed');
 
-    const cooldownUntil = await takeCooldown(roomId, conn.userId);
+    const requiresConfirmation = data.requiresConfirmation === true;
     const sender = await markActive(roomId, conn.userId);
     const reply = {
       id: newId('rep'),
@@ -310,18 +340,41 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
       senderName: sender?.displayName ?? conn.displayName,
       text,
       sentAt: now(),
+      ...(requiresConfirmation && { requiresConfirmation }),
     };
     thread.replies.push(reply);
     await repo.putThread(roomId, thread);
+    scheduleThreadClear(roomId, thread.id);
+
+    // A confirmation reply is in the thread and is also tracked like any other
+    // confirmation, under the reply's id.
+    let message;
+    if (requiresConfirmation) {
+      message = {
+        id: reply.id,
+        roomId,
+        kind: MessageKinds.CONFIRMATION,
+        senderId: reply.senderId,
+        senderName: reply.senderName,
+        text,
+        mentions: [],
+        sentAt: reply.sentAt,
+        threadId: thread.id,
+      };
+      await trackConfirmation(roomId, message);
+    }
 
     hub.publish(roomId, {
       type: ServerEvents.THREAD_UPDATED,
       data: { thread, reason: created ? 'created' : 'reply', reply },
     });
+    // After thread_updated, so clients already have the thread it belongs to.
+    if (message) hub.publish(roomId, { type: ServerEvents.MESSAGE, data: { message } }, { exceptUserId: conn.userId });
     conn.send(ServerEvents.SEND_ACK, {
       clientMessageId: typeof data.clientMessageId === 'string' ? data.clientMessageId : null,
+      ...(message && { message }),
       threadId: thread.id,
-      cooldownUntil,
+      cooldownUntil: 0,
     }, requestId);
   });
 
@@ -358,6 +411,9 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
     dispose: () => {
       for (const t of emptyRoomTimers.values()) clearTimeout(t);
       emptyRoomTimers.clear();
+      for (const t of threadTimers.values()) clearTimeout(t);
+      threadTimers.clear();
+      clearedThreads.clear();
     },
   };
 }

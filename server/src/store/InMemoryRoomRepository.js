@@ -30,7 +30,6 @@ export class InMemoryRoomRepository extends RoomRepository {
       recent: new Map(),
       confirmations: new Map(),
       threads: new Map(),
-      cooldowns: new Map(),
     });
     this.codes.set(room.roomCode, room.roomId);
     return clone(room);
@@ -127,10 +126,6 @@ export class InMemoryRoomRepository extends RoomRepository {
   async listThreads(roomId) {
     return [...(this.rooms.get(roomId)?.threads.values() ?? [])].map(clone).sort((a, b) => a.createdAt - b.createdAt);
   }
-
-  async getCooldownUntil(roomId, userId) { return this.rooms.get(roomId)?.cooldowns.get(userId) ?? 0; }
-
-  async setCooldownUntil(roomId, userId, until) { this.#state(roomId).cooldowns.set(userId, until); }
 }
 
 /**
@@ -140,5 +135,4 @@ export class InMemoryRoomRepository extends RoomRepository {
  * @property {Map<string, {message: object, expiresAt: number}>} recent
  * @property {Map<string, object>} confirmations
  * @property {Map<string, object>} threads
- * @property {Map<string, number>} cooldowns
  */

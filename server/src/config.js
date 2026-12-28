@@ -15,8 +15,6 @@ export const config = Object.freeze({
 
   /** Max characters per message / reply (enforced server-side; clients mirror it). */
   maxMessageChars: num('MAX_MESSAGE_CHARS', 140),
-  /** Per-user send cooldown in ms (applies to send_message and reply_thread). */
-  sendCooldownMs: num('SEND_COOLDOWN_MS', 10_000),
 
   /** Room codes are short, human-typable, and avoid ambiguous glyphs (0/O, 1/I/L). */
   roomCodeLength: num('ROOM_CODE_LENGTH', 6),
@@ -34,6 +32,8 @@ export const config = Object.freeze({
   replyWindowMs: num('REPLY_WINDOW_MS', 120_000),
   /** Pending confirmations expire after this long even if not everyone confirmed. */
   confirmationTtlMs: num('CONFIRMATION_TTL_MS', 24 * 60 * 60 * 1000),
+  /** Threads clear this long after their last message, unless a confirmation in them is still pending. */
+  threadTtlMs: num('THREAD_TTL_MS', 5 * 60 * 1000),
   /** Empty rooms (and their threads) are discarded after this grace period. */
   emptyRoomTtlMs: num('EMPTY_ROOM_TTL_MS', 30 * 60 * 1000),
 

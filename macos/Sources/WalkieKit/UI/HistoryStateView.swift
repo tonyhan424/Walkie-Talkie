@@ -94,7 +94,8 @@ private struct ConfirmationRow: View {
             .compactMap { session.member($0)?.displayName }
 
         VStack(alignment: .leading, spacing: theme.metrics.rowSpacing / 2) {
-            MessageLine(name: confirmation.message.senderName, text: confirmation.message.text)
+            MessageLine(name: confirmation.message.senderName, nameColor: nameColor(confirmation.message.senderId),
+                        text: confirmation.message.text)
             HStack(spacing: theme.metrics.rowSpacing) {
                 Image(systemName: "checkmark.circle")
                     .foregroundStyle(confirmed.isEmpty ? theme.colors.textTertiary : theme.colors.confirm)
@@ -112,6 +113,8 @@ private struct ConfirmationRow: View {
         }
     }
 
+    private func nameColor(_ id: UserID) -> Color { theme.colors.nameColors[session.nameColors.slot(for: id)] }
+
     private func statusLine(confirmed: [String], waiting: [String]) -> String {
         var parts: [String] = []
         if !confirmed.isEmpty { parts.append(confirmed.joined(separator: ", ")) }
@@ -125,11 +128,16 @@ private struct ThreadRow: View {
     let controller: OverlayController
     let thread: MiniThread
 
+    private func nameColor(_ id: UserID) -> Color {
+        theme.colors.nameColors[controller.session.nameColors.slot(for: id)]
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: theme.metrics.rowSpacing / 2) {
-            MessageLine(name: thread.root.senderName, text: thread.root.text)
+            MessageLine(name: thread.root.senderName, nameColor: nameColor(thread.root.senderId), text: thread.root.text)
             ForEach(thread.replies) { reply in
-                MessageLine(name: reply.senderName, text: reply.text, isReply: true)
+                MessageLine(name: reply.senderName, nameColor: nameColor(reply.senderId), text: reply.text, isReply: true,
+                            isPending: controller.session.confirmation(reply.id) != nil)
             }
             HStack(spacing: theme.metrics.rowSpacing) {
                 PillButton(title: "Reply", systemImage: "arrowshape.turn.up.left") {
@@ -147,16 +155,26 @@ private struct ThreadRow: View {
 private struct MessageLine: View {
     @Environment(\.walkieTheme) private var theme
     let name: String
+    let nameColor: Color
     let text: String
     var isReply = false
+    /// A confirmation that is still waiting on someone.
+    var isPending = false
 
     var body: some View {
-        (Text(name).font(theme.typography.captionEmphasis).foregroundColor(theme.colors.textSecondary)
+        (Text(name).font(theme.typography.captionEmphasis).foregroundColor(nameColor)
             + Text("  ")
-            + Text(text).font(isReply ? theme.typography.caption : theme.typography.body).foregroundColor(theme.colors.textPrimary))
+            + Text(text).font(isReply ? theme.typography.caption : theme.typography.body).foregroundColor(theme.colors.textPrimary)
+            + pendingMark)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.leading, isReply ? theme.metrics.cardPadding : 0)
             .textSelection(.enabled)
+            .help(isPending ? "Waiting for confirmation" : "")
+    }
+
+    private var pendingMark: Text {
+        guard isPending else { return Text("") }
+        return Text("  \(Image(systemName: "checkmark.circle"))").font(theme.typography.caption).foregroundColor(theme.colors.textTertiary)
     }
 }
 

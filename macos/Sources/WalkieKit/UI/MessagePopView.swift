@@ -19,18 +19,24 @@ struct MessagePopView: View {
             if case .confirmation(let c) = pop.content {
                 HStack(spacing: theme.metrics.rowSpacing) {
                     confirmButton(c)
-                    if hovered, session.confirmedPopId != c.id { replyButton }
+                    if session.confirmedPopId == c.id {
+                        if !controller.ui.isInputVisible {
+                            replyButton(title: "\(controller.prefs.summonHotkey.spelledOut) to reply")
+                        }
+                    } else if hovered {
+                        replyButton()
+                    }
                     Spacer(minLength: 0)
                 }
             } else if hovered, !controller.ui.isInputVisible, pop.replyTarget != nil {
-                HStack { replyButton; Spacer(minLength: 0) }
+                HStack { replyButton(); Spacer(minLength: 0) }
                     .transition(.opacity)
             }
         }
         .padding(theme.metrics.cardPadding)
         .frame(width: theme.metrics.popWidth, alignment: .leading)
         .overlay(alignment: .bottom) {
-            if pop.fades { PopTimerBar(session: session) }
+            if session.fade != nil { PopTimerBar(session: session) }
         }
         .clipShape(shape)
         .walkieCard(highlighted: highlighted)
@@ -78,8 +84,8 @@ struct MessagePopView: View {
         }
     }
 
-    private var replyButton: some View {
-        PillButton(title: "Reply", systemImage: "arrowshape.turn.up.left") {
+    private func replyButton(title: String = "Reply") -> some View {
+        PillButton(title: title, systemImage: "arrowshape.turn.up.left") {
             if let target = pop.replyTarget { controller.showInput(reply: target) }
         }
     }

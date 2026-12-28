@@ -9,10 +9,12 @@
  * @typedef {{ userId: string, displayName: string, presence: 'active'|'idle',
  *             lastActiveAt: number, joinedAt: number }} Member
  * @typedef {{ id: string, roomId: string, kind: string, senderId: string,
- *             senderName: string, text: string, mentions: string[], sentAt: number }} Message
+ *             senderName: string, text: string, mentions: string[], sentAt: number,
+ *             threadId?: string }} Message
  * @typedef {{ message: Message, expectedUserIds: string[], confirmedUserIds: string[],
  *             createdAt: number, expiresAt: number }} Confirmation
- * @typedef {{ id: string, senderId: string, senderName: string, text: string, sentAt: number }} ThreadReply
+ * @typedef {{ id: string, senderId: string, senderName: string, text: string, sentAt: number,
+ *             requiresConfirmation?: boolean }} ThreadReply
  * @typedef {{ id: string, roomId: string, root: Message, replies: ThreadReply[],
  *             createdAt: number, createdBy: string }} Thread
  *
@@ -44,9 +46,6 @@ export class RoomRepository {
   /** @returns {Promise<Thread|null>} */ async findThreadByRootMessage(_roomId, _messageId) { throw notImplemented(); }
   /** @returns {Promise<boolean>} true if something was deleted */ async deleteThread(_roomId, _threadId) { throw notImplemented(); }
   /** @returns {Promise<Thread[]>} */ async listThreads(_roomId) { throw notImplemented(); }
-
-  /** @returns {Promise<number>} epoch ms, 0 if none */ async getCooldownUntil(_roomId, _userId) { throw notImplemented(); }
-  async setCooldownUntil(_roomId, _userId, _until) { throw notImplemented(); }
 }
 
 function notImplemented() {

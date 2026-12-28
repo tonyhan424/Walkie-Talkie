@@ -5,12 +5,18 @@ import Foundation
 public enum AppConstants {
     /// Default per-message character cap (mirrors the server's MAX_MESSAGE_CHARS).
     public static let defaultMaxMessageChars = 140
-    /// Default send cooldown (mirrors the server's SEND_COOLDOWN_MS).
-    public static let defaultSendCooldown: TimeInterval = 10
-    /// How long a normal pop stays before fading out.
+    /// How long a normal pop, or a confirmation you just confirmed, stays before fading out.
     public static let defaultFadeDuration: TimeInterval = 6
-    /// How long a card shows "Confirmed" before it goes away.
-    public static let confirmedPopHold: TimeInterval = 0.8
+    /// How long a normal pop stays when others are waiting behind it.
+    public static let minimumPopTime: TimeInterval = 2
+    /// Normal messages that can wait for their turn on screen; beyond this the oldest is dropped.
+    public static let maxWaitingMessages = 10
+    /// The summon key does not confirm a card this new: you were probably pressing it for something else.
+    public static let confirmGuardTime: TimeInterval = 0.5
+    /// How long a "Not sent" note stays.
+    public static let failedNoteDuration: TimeInterval = 5
+    /// How long the "Sent" note stays after you send, including the message flying off.
+    public static let sentNoteDuration: TimeInterval = 1.2
     /// Most recent conversation lines shown in a pop; History has the rest.
     public static let maxPopLines = 4
     /// The input bar's character counter appears at this many characters left.

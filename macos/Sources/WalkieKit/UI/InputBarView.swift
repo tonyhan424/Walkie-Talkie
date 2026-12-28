@@ -12,7 +12,6 @@ struct InputBarView: View {
     var body: some View {
         let model = controller.ui.input
         let session = controller.session
-        let isReply = model.replyTarget != nil
         let rowHeight = theme.metrics.iconButtonSize
 
         VStack(alignment: .leading, spacing: theme.metrics.rowSpacing) {
@@ -41,23 +40,19 @@ struct InputBarView: View {
                     .padding(.vertical, max(0, (rowHeight - lineHeight) / 2))
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                if !isReply {
-                    IconButton(systemName: model.requiresConfirmation ? "checkmark.circle.fill" : "checkmark.circle",
-                               help: "Ask for confirmation (Tab)",
-                               tint: model.requiresConfirmation ? theme.colors.confirm : theme.colors.textTertiary,
-                               font: theme.typography.title) {
-                        model.toggleConfirmation()
-                    }
+                IconButton(systemName: model.requiresConfirmation ? "checkmark.circle.fill" : "checkmark.circle",
+                           help: "Ask for confirmation (Tab)",
+                           tint: model.requiresConfirmation ? theme.colors.confirm : theme.colors.textTertiary,
+                           font: theme.typography.title) {
+                    model.toggleConfirmation()
                 }
-                // One fixed slot for both, so the text never re-wraps when the counter appears.
-                Group {
+                // Fixed slot, so the text never re-wraps when the counter appears.
+                ZStack {
                     if model.remainingChars <= AppConstants.charCounterThreshold {
                         Text("\(model.remainingChars)")
                             .font(theme.typography.monoCaption)
                             .foregroundStyle(model.remainingChars <= 10 ? theme.colors.danger : theme.colors.textTertiary)
                             .fixedSize()
-                    } else {
-                        CooldownRing(session: session)
                     }
                 }
                 .frame(width: rowHeight, height: rowHeight)

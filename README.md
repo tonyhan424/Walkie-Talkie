@@ -15,10 +15,10 @@ A floating, screen-share-invisible macOS overlay for quick messages with teammat
 cd server
 npm install
 npm start            # ws://localhost:8787/ws  (health check: http://localhost:8787/healthz)
-npm test             # 8 integration tests over real sockets
+npm test             # 12 integration tests over real sockets
 ```
 
-You can override settings with environment variables: `PORT`, `MAX_MESSAGE_CHARS` (default 140), `SEND_COOLDOWN_MS` (default 10000), `REPLY_WINDOW_MS`, `CONFIRMATION_TTL_MS`, `EMPTY_ROOM_TTL_MS`, `HEARTBEAT_TIMEOUT_MS`. See `server/src/config.js`.
+You can override settings with environment variables: `PORT`, `MAX_MESSAGE_CHARS` (default 140), `REPLY_WINDOW_MS`, `CONFIRMATION_TTL_MS`, `THREAD_TTL_MS` (default 300000), `EMPTY_ROOM_TTL_MS`, `HEARTBEAT_TIMEOUT_MS`. See `server/src/config.js`.
 
 To use it with teammates on the same network, start it with `HOST=0.0.0.0` (the default). Then have everyone set the server to `ws://<your-LAN-IP>:8787/ws` (click the gear icon in the lobby card).
 
@@ -56,9 +56,9 @@ Or let two scripted teammates (Sam and Maya) walk you through replying and confi
 
 | Key | Action |
 | --- | --- |
-| `⇧Tab` (global) | Answer what is on screen: **confirm** a pinned Confirmation, or **reply** to a message. With nothing showing, start a new message. Press it again to close the bar. It remembers the app you were in. |
-| `Enter` | Send, start the 10-second cooldown, close the bar and put focus back where you were typing |
-| `Tab` | In a new message, turn **Confirmation** on or off (the circle in the input bar) |
+| `⇧Tab` (global) | Answer what is on screen: **confirm** a pinned Confirmation, or **reply** to a message. Press it twice on a Confirmation to confirm and then reply. With nothing showing, start a new message. Press it again to close the bar. It remembers the app you were in. |
+| `Enter` | Send, close the bar and put focus back where you were typing |
+| `Tab` | In a message or reply, turn **Confirmation** on or off (the circle in the input bar) |
 | `⌘Enter` | Send as a **Confirmation** without turning the circle on |
 | `Esc` | Clear the text, close the bar and put focus back |
 | `@` | Autocomplete a teammate's name (↑/↓ to move, Tab/Enter to pick) |
@@ -73,12 +73,14 @@ Note: a global `⇧Tab` hotkey takes over the normal "move focus back" shortcut 
 - **Corners.** Drag the avatar cluster anywhere. When you let go, it snaps to the nearest corner of that screen's `visibleFrame`, which sits below the menu bar and clear of the Dock. Content always stacks from the corner toward the center: top corners grow downward, bottom corners grow upward.
 - **Icon state.** Up to 4 teammates are shown in full. With 5 or more, you see the 3 most recently active plus a `+N` circle. Teammates who have been idle for 5 minutes (system idle time, sampled every 20 seconds) appear dimmed and desaturated. Hover the cluster to see the History and **Truly Locked In** buttons. Locked-In mode hides the overlay but keeps the socket connected. To leave it, use the menu bar icon or `⌥⇧Tab`.
 - **Conversation pops.** Replying keeps the message on screen, with the input bar under it. Your reply and any answers join the same card (the last 4 lines). While you type, the countdown stops and other messages wait their turn. The teammate cluster steps aside while a message is showing.
-- **Input bar.** Long messages wrap and the bar grows downward (upward in the bottom corners), so you always see the whole message.
-- **One pop at a time.** A normal message fades after 6 seconds, with a shrinking bar. Hovering pauses the fade and shows **Reply**. A newer normal message replaces an older one, but never replaces an @mention aimed at you or a pinned Confirmation. Mentions and confirmations that arrive while another one is showing wait in a queue, so they're never lost. Mentions play a quiet "Tink" (you can turn this off). Everything else is silent.
-- **Confirmation.** It stays pinned until you press `⇧Tab` or click the button. The card shows **Confirmed** for a moment, then goes away. Confirming sends a silent check back, and History shows who has confirmed and who is still pending. It clears once everyone confirms.
-- **Mini threads.** Replying to a pop turns that message into a thread in History. It stays until anyone clicks **Close**. The person who closes it gets a 3-second "Thread closed — Undo" bar. After that, the server deletes the thread for everyone and sends the room a fading "{Name} deleted thread" note.
+- **Input bar.** Long messages wrap and the bar grows downward (upward in the bottom corners), so you always see the whole message. When you send, the message flies off to the right and leaves "Sent" behind for a moment.
+- **One pop at a time.** A normal message fades after 6 seconds, with a shrinking bar. Hovering pauses the fade and shows **Reply**. When several arrive together they take turns: each stays at least 2 seconds, and the last one gets its full 6. Mentions and Confirmations go to the front of the line and are never dropped. If more than 10 normal messages are waiting, the oldest are skipped. Mentions play a quiet "Tink" (you can turn this off). Everything else is silent.
+- **Failed sends.** If the server turns a message down or the connection drops before it answers, a "Not sent" card shows the message and the reason.
+- **Confirmation.** It stays pinned until you press `⇧Tab` or click the button. The card then shows **Confirmed** and fades after 6 seconds, like a normal message. Press `⇧Tab` again in that time to reply, which starts a thread. Confirming sends a silent check back, and History shows who has confirmed and who is still pending. It clears once everyone confirms. A reply in a thread can be a confirmation too: the card shows the thread above it, and closing the thread does not cancel it.
+- **Mini threads.** Replying to a pop turns that message into a thread in History. It clears for everyone 5 minutes after its last message, or as soon as anyone clicks **Close**. It stays while a confirmation in it is still waiting on someone. The person who closes it gets a 3-second "Thread closed — Undo" bar. After that, the server deletes the thread for everyone and sends the room a fading "{Name} deleted thread" note.
+- **Name colors.** In History, each person has their own pastel name color, and keeps it for as long as you are in the room. With more than 8 people, some share.
 - **History order.** Messages still waiting for confirmation come first, newest at the top, followed by threads with the latest activity first. The window grows to a fixed height, then scrolls.
-- **Limits.** The 140-character cap and the 10-second cooldown are enforced in the UI (a live counter and a draining ring) and again on the server, which replies with `cooldown` / `too_long` errors.
+- **Limits.** The 140-character cap is enforced in the UI (a live counter) and again on the server, which replies with a `too_long` error. There is no send cooldown.
 
 ## Architecture
 
@@ -114,7 +116,7 @@ Extension points:
 
 ## Privacy
 
-Normal messages are never written anywhere. The relay keeps each one in memory for 2 minutes (`REPLY_WINDOW_MS`) so a teammate can reply to it, which turns it into a thread. After that, it's gone. Confirmations and threads live only in the relay's memory. They disappear when they're resolved or closed, when a room has been empty for 30 minutes, or when the relay restarts.
+Normal messages are never written anywhere. The relay keeps each one in memory for 2 minutes (`REPLY_WINDOW_MS`) so a teammate can reply to it, which turns it into a thread. After that, it's gone. Confirmations and threads live only in the relay's memory. They disappear when they're resolved or closed, when a thread has been quiet for 5 minutes, when a room has been empty for 30 minutes, or when the relay restarts.
 
 ## Wire protocol
 

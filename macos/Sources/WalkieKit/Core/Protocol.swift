@@ -41,7 +41,7 @@ public enum ClientEvent: Sendable, Equatable {
     case presenceUpdate(Presence)
     case sendMessage(clientMessageId: String, text: String, requiresConfirmation: Bool, mentions: [UserID])
     case confirmMessage(messageId: MessageID)
-    case replyThread(clientMessageId: String, threadId: ThreadID?, messageId: MessageID?, text: String)
+    case replyThread(clientMessageId: String, threadId: ThreadID?, messageId: MessageID?, text: String, requiresConfirmation: Bool)
     case closeThread(threadId: ThreadID)
     case heartbeat
 
@@ -74,6 +74,7 @@ extension ClientEvent: Encodable {
     private struct ConfirmData: Encodable { let messageId: MessageID }
     private struct ReplyData: Encodable {
         let clientMessageId: String; let threadId: ThreadID?; let messageId: MessageID?; let text: String
+        let requiresConfirmation: Bool
     }
     private struct CloseData: Encodable { let threadId: ThreadID }
     private struct Empty: Encodable {}
@@ -92,8 +93,9 @@ extension ClientEvent: Encodable {
             try c.encode(SendData(clientMessageId: cid, text: text, requiresConfirmation: confirm, mentions: mentions), forKey: .data)
         case let .confirmMessage(id):
             try c.encode(ConfirmData(messageId: id), forKey: .data)
-        case let .replyThread(cid, threadId, messageId, text):
-            try c.encode(ReplyData(clientMessageId: cid, threadId: threadId, messageId: messageId, text: text), forKey: .data)
+        case let .replyThread(cid, threadId, messageId, text, confirm):
+            try c.encode(ReplyData(clientMessageId: cid, threadId: threadId, messageId: messageId, text: text,
+                                   requiresConfirmation: confirm), forKey: .data)
         case let .closeThread(id):
             try c.encode(CloseData(threadId: id), forKey: .data)
         }
@@ -109,11 +111,10 @@ public struct RoomSnapshot: Decodable, Sendable, Equatable {
     public var confirmations: [PendingConfirmation]
     public var threads: [MiniThread]
     public var limits: RoomLimits
-    public var cooldownUntil: Date
     public var serverTime: Date
 
     private enum CodingKeys: String, CodingKey {
-        case room, selfMember = "self", members, confirmations, threads, limits, cooldownUntil, serverTime
+        case room, selfMember = "self", members, confirmations, threads, limits, serverTime
     }
 }
 
@@ -127,7 +128,6 @@ public struct SendAck: Decodable, Sendable, Equatable {
     public var clientMessageId: String?
     public var message: ChatMessage?
     public var threadId: ThreadID?
-    public var cooldownUntil: Date
 }
 
 public struct ConfirmationChange: Decodable, Sendable, Equatable {
@@ -153,9 +153,6 @@ public struct ServerError: Decodable, Sendable, Equatable, Error {
     public var code: String
     public var message: String
     public var event: String?
-    public var retryAfterMs: Int?
-
-    public var isCooldown: Bool { code == "cooldown" }
 }
 
 public enum ServerEvent: Sendable, Equatable {
