@@ -9,6 +9,8 @@ public enum AppConstants {
     public static let defaultFadeDuration: TimeInterval = 6
     /// How long a card shows "Confirmed" before it goes away. Summoning in that time replies to it.
     public static let confirmedPopHold: TimeInterval = 2
+    /// How long the "Sent" note stays after you send, including the message flying off.
+    public static let sentNoteDuration: TimeInterval = 1.2
     /// Most recent conversation lines shown in a pop; History has the rest.
     public static let maxPopLines = 4
     /// The input bar's character counter appears at this many characters left.

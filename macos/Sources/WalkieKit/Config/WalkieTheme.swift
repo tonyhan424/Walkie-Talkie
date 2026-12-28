@@ -90,10 +90,12 @@ public struct WalkieTheme: Identifiable {
         public var snap: Double
         public var hover: Double
         public var stateToggle: Double
+        public var sendFly: Double
 
         public var popInAnimation: Animation { .spring(duration: popIn, bounce: 0.15) }
         public var popOutAnimation: Animation { .easeOut(duration: popOut) }
         public var hoverAnimation: Animation { .easeInOut(duration: hover) }
+        public var sendFlyAnimation: Animation { .easeIn(duration: sendFly) }
         public var toggleAnimation: Animation { .spring(duration: stateToggle, bounce: 0.1) }
     }
 
@@ -217,7 +219,7 @@ public extension WalkieTheme {
             bodyWeight: .regular,
             emphasisWeight: .semibold
         ),
-        motion: Motion(popIn: 0.28, popOut: 0.35, snap: 0.22, hover: 0.12, stateToggle: 0.25),
+        motion: Motion(popIn: 0.28, popOut: 0.35, snap: 0.22, hover: 0.12, stateToggle: 0.25, sendFly: 0.4),
         opacity: Opacities(idleAvatar: 0.45, idleSaturation: 0.0, disabled: 0.4, secondaryControls: 0.7),
         materials: Materials(card: .hudWindow, blending: .behindWindow, forceDarkAppearance: true)
     )

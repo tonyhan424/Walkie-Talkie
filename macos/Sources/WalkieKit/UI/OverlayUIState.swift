@@ -8,6 +8,8 @@ public final class OverlayUIState {
     public var corner: ScreenCorner
     public var isHistoryOpen = false
     public var isInputVisible = false
+    /// The message you just sent, while it flies off and leaves "Sent" behind.
+    public var sentNote: SentNote?
     public var hoveredRegion: OverlayRegion?
     public var isDragging = false
     public var isLockedIn: Bool
@@ -17,6 +19,13 @@ public final class OverlayUIState {
         self.corner = corner
         self.isLockedIn = isLockedIn
     }
+}
+
+public struct SentNote: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    public let text: String
+
+    public init(text: String) { self.text = text }
 }
 
 /// The input bar: text (wraps, but never contains line breaks), @mention autocomplete, reply target.
