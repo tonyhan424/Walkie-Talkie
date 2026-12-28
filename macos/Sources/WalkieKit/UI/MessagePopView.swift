@@ -36,7 +36,7 @@ struct MessagePopView: View {
         .padding(theme.metrics.cardPadding)
         .frame(width: theme.metrics.popWidth, alignment: .leading)
         .overlay(alignment: .bottom) {
-            if pop.fades { PopTimerBar(session: session) }
+            if session.fade != nil { PopTimerBar(session: session) }
         }
         .clipShape(shape)
         .walkieCard(highlighted: highlighted)

@@ -28,7 +28,7 @@ final class RoomSessionTests: XCTestCase {
 
     override func setUp() async throws {
         transport = MockTransport()
-        session = RoomSession(transport: transport, auth: StubAuth(), fadeDuration: { 0.2 }, undoWindow: 0.2, confirmedHold: 0.2)
+        session = RoomSession(transport: transport, auth: StubAuth(), fadeDuration: { 0.2 }, undoWindow: 0.2)
         session.connect()
         let me = Member(userId: "me", displayName: "Me")
         let ben = Member(userId: "ben", displayName: "Ben")
@@ -160,12 +160,27 @@ final class RoomSessionTests: XCTestCase {
         XCTAssertNil(session.activePop, "then it fades like any conversation")
     }
 
-    func testCancelledReplyAfterConfirmingClosesTheCard() async {
+    func testCancelledReplyAfterConfirmingLetsTheCardFade() async throws {
         let ask = message("c1", kind: .confirmation)
         transport.deliver(.message(ask))
         session.confirm("c1")
         session.beginReply(to: .message(ask))
         session.endReply(sent: false)
+        XCTAssertEqual(session.activePop?.id, "c1", "the countdown resumes, as for a normal message")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(session.activePop)
+        XCTAssertNil(session.confirmedPopId)
+    }
+
+    func testConfirmedCardPausesWhileHovered() async throws {
+        transport.deliver(.message(message("c1", kind: .confirmation)))
+        XCTAssertNil(session.fade, "pinned until confirmed")
+        session.confirm("c1")
+        session.setPopHovered(true)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(session.activePop?.id, "c1")
+        session.setPopHovered(false)
+        try await Task.sleep(for: .milliseconds(300))
         XCTAssertNil(session.activePop)
     }
 

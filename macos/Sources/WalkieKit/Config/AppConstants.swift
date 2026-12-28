@@ -5,10 +5,8 @@ import Foundation
 public enum AppConstants {
     /// Default per-message character cap (mirrors the server's MAX_MESSAGE_CHARS).
     public static let defaultMaxMessageChars = 140
-    /// How long a normal pop stays before fading out.
+    /// How long a normal pop, or a confirmation you just confirmed, stays before fading out.
     public static let defaultFadeDuration: TimeInterval = 6
-    /// How long a card shows "Confirmed" before it goes away. Summoning in that time replies to it.
-    public static let confirmedPopHold: TimeInterval = 2
     /// How long the "Sent" note stays after you send, including the message flying off.
     public static let sentNoteDuration: TimeInterval = 1.2
     /// Most recent conversation lines shown in a pop; History has the rest.

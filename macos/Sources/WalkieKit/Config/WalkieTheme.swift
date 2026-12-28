@@ -29,6 +29,9 @@ public struct WalkieTheme: Identifiable {
         public var controlFill: Color
         public var controlFillHover: Color
         public var avatarPalette: [Color]
+        /// Pastel name colors in History, one per `NameColorSlots` slot. Same hues
+        /// in every theme, light on dark cards and deeper on light ones.
+        public var nameColors: [Color]
         public var avatarText: Color
         public var avatarStroke: Color
         public var overflowFill: Color
@@ -181,6 +184,16 @@ public extension WalkieTheme {
                 Color(red: 0.47, green: 0.55, blue: 0.42),
                 Color(red: 0.58, green: 0.44, blue: 0.47),
             ],
+            nameColors: [
+                Color(red: 0.97, green: 0.69, blue: 0.75),
+                Color(red: 0.62, green: 0.80, blue: 0.99),
+                Color(red: 0.65, green: 0.84, blue: 0.65),
+                Color(red: 0.95, green: 0.73, blue: 0.57),
+                Color(red: 0.83, green: 0.73, blue: 0.96),
+                Color(red: 0.51, green: 0.85, blue: 0.85),
+                Color(red: 0.83, green: 0.79, blue: 0.53),
+                Color(red: 0.93, green: 0.70, blue: 0.85),
+            ],
             avatarText: Color(white: 0.97),
             avatarStroke: Color(white: 0.0, opacity: 0.35),
             overflowFill: Color(white: 0.28),
@@ -247,6 +260,17 @@ public extension WalkieTheme {
         t.colors.timerFill = green
         t.colors.controlFill = ink.opacity(0.09)
         t.colors.controlFillHover = ink.opacity(0.15)
+        // Each has at least 4.5:1 contrast on the paper.
+        t.colors.nameColors = [
+            Color(red: 0.59, green: 0.26, blue: 0.35),
+            Color(red: 0.15, green: 0.40, blue: 0.63),
+            Color(red: 0.20, green: 0.45, blue: 0.22),
+            Color(red: 0.58, green: 0.31, blue: 0.07),
+            Color(red: 0.45, green: 0.31, blue: 0.59),
+            Color(red: 0.00, green: 0.46, blue: 0.47),
+            Color(red: 0.45, green: 0.39, blue: 0.00),
+            Color(red: 0.55, green: 0.28, blue: 0.47),
+        ]
         t.colors.avatarStroke = t.colors.cardFill
         t.colors.overflowFill = Color(red: 0.86, green: 0.81, blue: 0.71)
         t.colors.shadow = Color(white: 0.0, opacity: 0.20)
