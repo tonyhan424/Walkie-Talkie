@@ -157,6 +157,12 @@ public struct PopArbiter: Equatable, Sendable {
         return false
     }
 
+    /// Swap the visible pop for another one in its place, whatever their priorities.
+    public mutating func replaceCurrent(with pop: ActivePop) {
+        queue.removeAll { $0.id == pop.id }
+        current = pop
+    }
+
     /// Dismiss the visible pop and promote the next queued one. Returns true if anything changed.
     @discardableResult
     public mutating func dismissCurrent() -> Bool {

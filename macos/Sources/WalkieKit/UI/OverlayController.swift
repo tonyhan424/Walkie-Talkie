@@ -215,7 +215,6 @@ public final class OverlayController {
         case .confirm(let id): session.confirm(id)
         case .reply(let target): showInput(reply: target)
         case .compose: showInput(reply: nil)
-        case .ignore: break
         }
     }
 

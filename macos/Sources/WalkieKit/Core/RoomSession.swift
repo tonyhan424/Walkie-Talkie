@@ -25,12 +25,10 @@ public struct PendingThreadClose: Equatable, Sendable {
 public enum SummonAction: Equatable, Sendable {
     /// A confirmation is pinned: confirm it.
     case confirm(MessageID)
-    /// A message is showing: reply to it.
+    /// A message, or a confirmation you just confirmed, is showing: reply to it.
     case reply(ReplyTarget)
     /// Nothing to answer: write a new message.
     case compose
-    /// The card is showing "Confirmed" on its way out: ignore a repeated press.
-    case ignore
 }
 
 /// The messaging engine: room state, pop arbitration and the
@@ -114,9 +112,7 @@ public final class RoomSession {
 
     public var summonAction: SummonAction {
         guard let pop = activePop else { return .compose }
-        if case .confirmation(let c) = pop.content {
-            return c.id == confirmedPopId ? .ignore : .confirm(c.id)
-        }
+        if case .confirmation(let c) = pop.content, c.id != confirmedPopId { return .confirm(c.id) }
         return pop.replyTarget.map(SummonAction.reply) ?? .compose
     }
 
@@ -226,18 +222,30 @@ public final class RoomSession {
             if pops.remove(id: messageId) { popChanged() }
             return
         }
-        // Show "Confirmed" briefly before the card goes away.
+        // Show "Confirmed" briefly before the card goes away, leaving time to reply.
         confirmedPopId = messageId
+        scheduleConfirmedRemoval()
+    }
+
+    private func scheduleConfirmedRemoval() {
+        confirmedTask?.cancel()
         confirmedTask = Task { [weak self, confirmedHold] in
             try? await Task.sleep(for: .seconds(confirmedHold))
-            guard !Task.isCancelled, let self, self.confirmedPopId == messageId else { return }
-            self.confirmedPopId = nil
-            self.removeConfirmationPop(messageId)
+            guard !Task.isCancelled else { return }
+            self?.finishConfirmed()
         }
     }
 
+    /// Take down the card that says "Confirmed".
+    private func finishConfirmed() {
+        confirmedTask?.cancel()
+        guard let id = confirmedPopId else { return }
+        confirmedPopId = nil
+        removeConfirmationPop(id)
+    }
+
     private func removeConfirmationPop(_ id: MessageID) {
-        guard id != confirmedPopId else { return } // the "Confirmed" timer removes it
+        guard id != confirmedPopId else { return } // finishConfirmed() removes it
         if pops.remove(id: id) { popChanged() }
     }
 
@@ -252,6 +260,9 @@ public final class RoomSession {
     /// Keep the visible pop on screen while you reply to it.
     public func beginReply(to target: ReplyTarget) {
         isPopHeld = activePop?.replyTarget?.root.id == target.root.id
+        if confirmedPopId != nil {
+            if isPopHeld { confirmedTask?.cancel() } else { scheduleConfirmedRemoval() }
+        }
         refreshFade()
     }
 
@@ -259,7 +270,10 @@ public final class RoomSession {
     public func endReply(sent: Bool) {
         guard isPopHeld else { return }
         isPopHeld = false
-        if sent { popChanged() } else { refreshFade() }
+        if confirmedPopId != nil {
+            // Once your reply lands, the conversation takes this card's place.
+            if sent { scheduleConfirmedRemoval() } else { finishConfirmed() }
+        } else if sent { popChanged() } else { refreshFade() }
     }
 
     private var isFadePaused: Bool { isPopHovered || isPopHeld }
@@ -408,6 +422,12 @@ public final class RoomSession {
                 let pop = ActivePop.forThread(change.thread)
                 if reply.senderId != selfId, reply.requiresConfirmation != true {
                     offer(pop)
+                } else if reply.senderId == selfId, let id = confirmedPopId, pops.current?.id == id,
+                          pops.current?.replyTarget?.root.id == change.thread.root.id {
+                    confirmedTask?.cancel()
+                    confirmedPopId = nil
+                    pops.replaceCurrent(with: pop)
+                    popChanged()
                 } else if pops.update(pop) {
                     // Your own reply only joins a card that is already up. So does a
                     // confirmation: its own pinned card arrives right after this.

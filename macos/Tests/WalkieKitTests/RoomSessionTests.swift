@@ -78,7 +78,6 @@ final class RoomSessionTests: XCTestCase {
         transport.deliver(.confirmationResolved("c1"))
         XCTAssertEqual(session.activePop?.id, "c1")
         XCTAssertEqual(session.confirmedPopId, "c1")
-        XCTAssertEqual(session.summonAction, .ignore)
         // A message landing in that moment waits its turn instead of being dropped.
         transport.deliver(.message(message("m3")))
         try await Task.sleep(for: .milliseconds(280))
@@ -138,6 +137,36 @@ final class RoomSessionTests: XCTestCase {
         transport.deliver(.threadClosed(threadId: "t1", closedBy: "ben"))
         XCTAssertEqual(session.summonAction, .confirm("r1"), "closing the thread keeps the ask")
         XCTAssertEqual(session.activePop?.lines.map(\.text), ["ok?"])
+    }
+
+    func testConfirmThenReplyOpensAThread() async throws {
+        let ask = message("c1", kind: .confirmation)
+        transport.deliver(.message(ask))
+        session.confirm("c1")
+        transport.deliver(.confirmationResolved("c1"))
+        XCTAssertEqual(session.summonAction, .reply(.message(ask)))
+        session.beginReply(to: .message(ask))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(session.activePop?.id, "c1", "stays up while you write")
+
+        session.send("done", replyTo: .message(ask))
+        session.endReply(sent: true)
+        let mine = ThreadReply(id: "r1", senderId: "me", senderName: "Me", text: "done")
+        let thread = MiniThread(id: "t1", roomId: "room_1", root: ask, replies: [mine], createdBy: "me")
+        transport.deliver(.threadUpdated(ThreadChange(thread: thread, reason: .created, reply: mine)))
+        XCTAssertNil(session.confirmedPopId)
+        XCTAssertEqual(session.activePop?.lines.map(\.text), ["hi", "done"])
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(session.activePop, "then it fades like any conversation")
+    }
+
+    func testCancelledReplyAfterConfirmingClosesTheCard() async {
+        let ask = message("c1", kind: .confirmation)
+        transport.deliver(.message(ask))
+        session.confirm("c1")
+        session.beginReply(to: .message(ask))
+        session.endReply(sent: false)
+        XCTAssertNil(session.activePop)
     }
 
     func testReplyCanAskForConfirmation() async {

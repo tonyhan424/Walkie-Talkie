@@ -9,7 +9,7 @@ const quiet = { info() {}, warn() {}, error: console.error };
 
 before(async () => {
   server = buildServer({
-    config: { port: 0, host: '127.0.0.1', maxMessageChars: 20, emptyRoomTtlMs: 50 },
+    config: { port: 0, host: '127.0.0.1', maxMessageChars: 20, emptyRoomTtlMs: 50, replyWindowMs: 200 },
     logger: quiet,
   });
   const addr = await server.listen();
@@ -171,6 +171,18 @@ test('reply promotes a message into a thread; close deletes it and broadcasts a 
   b.send('reply_thread', { threadId: created.data.thread.id, text: 'hm' });
   assert.equal((await b.next('error')).data.code, 'not_found');
   [a, b, c, d].forEach((x) => x.close());
+});
+
+test('a confirmation can be replied to after everyone confirmed, even long after it was sent', async () => {
+  const { clients: [a, b] } = await room('A', 'B');
+  a.send('send_message', { text: 'deploy ok?', requiresConfirmation: true });
+  const msg = (await b.next('message')).data.message;
+  await sleep(250); // past replyWindowMs
+  b.send('confirm_message', { messageId: msg.id });
+  await b.next('confirmation_resolved');
+  b.send('reply_thread', { messageId: msg.id, text: 'done' });
+  assert.equal((await a.next('thread_updated')).data.thread.root.id, msg.id);
+  a.close(); b.close();
 });
 
 test('a thread reply can ask for confirmation', async () => {

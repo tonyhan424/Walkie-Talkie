@@ -101,6 +101,8 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
       : expected.every((id) => c.confirmedUserIds.includes(id));
     if (!done) return false;
     await repo.deleteConfirmation(roomId, c.message.id);
+    // Keep it repliable for a while: people often answer right after confirming.
+    await repo.putRecentMessage(roomId, c.message, config.replyWindowMs);
     hub.publish(roomId, { type: ServerEvents.CONFIRMATION_RESOLVED, data: { messageId: c.message.id } });
     return true;
   };
