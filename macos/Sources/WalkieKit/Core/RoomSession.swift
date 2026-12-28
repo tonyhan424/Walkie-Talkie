@@ -57,6 +57,8 @@ public final class RoomSession {
     public private(set) var fade: FadeTimer?
     /// The confirmation you just confirmed, while its card shows "Confirmed".
     public private(set) var confirmedPopId: MessageID?
+    /// You are replying to the visible pop: it neither fades nor gets replaced.
+    public private(set) var isPopHeld = false
 
     /// Locked in: no pops are shown; state keeps updating in the background.
     public var isSuppressed = false {
@@ -88,8 +90,6 @@ public final class RoomSession {
     /// When the visible pop appeared (or last got a fresh start).
     @ObservationIgnored private var shownPop: (id: String, at: Date)?
     @ObservationIgnored private var isPopHovered = false
-    /// You are replying to the visible pop: it neither fades nor gets replaced.
-    @ObservationIgnored private var isPopHeld = false
     @ObservationIgnored private var localPresence: Presence = .active
 
     private struct JoinIntent {

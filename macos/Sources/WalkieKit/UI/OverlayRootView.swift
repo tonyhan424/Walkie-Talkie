@@ -15,7 +15,7 @@ struct OverlayRootView: View {
 }
 
 private enum OverlaySection: Hashable {
-    case lobby, cluster, input, pop, history
+    case lobby, cluster, talk, history
 }
 
 private struct OverlayContent: View {
@@ -65,13 +65,11 @@ private struct OverlayContent: View {
             if !ui.isLockedIn { s.append(.lobby) }
         } else {
             // The message takes the corner; the teammate cluster steps aside for it.
-            let showsInput = ui.isInputVisible || ui.sentNote != nil
-            let isTalking = session.activePop != nil || showsInput
+            let isTalking = session.activePop != nil || ui.isInputVisible || ui.sentNote != nil
             if !ui.isLockedIn {
                 if !isTalking || ui.isHistoryOpen { s.append(.cluster) }
-                if session.activePop != nil { s.append(.pop) }
             }
-            if showsInput { s.append(.input) }
+            if isTalking { s.append(.talk) }
             if !ui.isLockedIn, ui.isHistoryOpen { s.append(.history) }
         }
         return ui.corner.isTop ? s : s.reversed()
@@ -82,20 +80,41 @@ private struct OverlayContent: View {
         switch section {
         case .lobby: LobbyView(controller: controller)
         case .cluster: IconStateView(controller: controller)
-        case .input:
-            // The sent note takes over the input bar's place without a cross-fade.
-            ZStack {
-                if let note = controller.ui.sentNote {
-                    NoteView(note: note).id(note.id).transition(.identity)
-                } else {
-                    InputBarView(controller: controller).transition(.identity)
-                }
-            }
-        case .pop:
-            if let pop = session.activePop {
-                MessagePopView(controller: controller, pop: pop).id(pop.id)
-            }
+        case .talk: TalkView(controller: controller)
         case .history: HistoryStateView(controller: controller)
         }
+    }
+}
+
+/// The message on screen and, under it, the line you are typing. A reply is typed
+/// right in the message's card; a new message gets the same kind of card.
+private struct TalkView: View {
+    @Environment(\.walkieTheme) private var theme
+    let controller: OverlayController
+
+    var body: some View {
+        let ui = controller.ui
+        let pop = controller.session.activePop
+        let isJoined = controller.isReplyingToActivePop
+
+        VStack(alignment: .leading, spacing: isJoined ? 0 : theme.metrics.stackSpacing) {
+            if let pop {
+                MessagePopView(controller: controller, pop: pop, isJoined: isJoined)
+                    .id(pop.id)
+                    .transition(.opacity)
+            }
+            if ui.isInputVisible || ui.sentNote != nil {
+                // The sent note takes over the input bar's place without a cross-fade.
+                ZStack {
+                    if let note = ui.sentNote {
+                        NoteView(note: note).id(note.id).transition(.identity)
+                    } else {
+                        InputBarView(controller: controller, isJoined: isJoined).transition(.identity)
+                    }
+                }
+                .transition(.opacity)
+            }
+        }
+        .walkieCard(highlighted: pop?.isProtected ?? false, isVisible: isJoined)
     }
 }

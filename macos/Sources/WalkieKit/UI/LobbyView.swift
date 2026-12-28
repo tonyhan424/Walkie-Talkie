@@ -54,7 +54,7 @@ struct LobbyView: View {
             }
         }
         .padding(theme.metrics.cardPadding)
-        .frame(width: theme.metrics.inputWidth, alignment: .leading)
+        .frame(width: theme.metrics.cardWidth, alignment: .leading)
         .walkieCard()
         .overlayRegion(.lobby)
         .onAppear {

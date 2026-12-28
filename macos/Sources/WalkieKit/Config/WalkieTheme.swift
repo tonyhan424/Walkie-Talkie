@@ -38,8 +38,6 @@ public struct WalkieTheme: Identifiable {
         public var shadow: Color
         /// Text and icons drawn on top of `confirm`.
         public var onConfirm = Color(white: 0.10)
-        /// Soft halo around the input bar while you type.
-        public var focusGlow = Color.clear
     }
 
     public struct Metrics {
@@ -58,16 +56,15 @@ public struct WalkieTheme: Identifiable {
         public var stackSpacing: CGFloat
         public var rowSpacing: CGFloat
         public var sectionSpacing: CGFloat
-        public var popWidth: CGFloat
+        /// Shared by messages, the input bar, sent notes and the lobby, so they line up.
+        public var cardWidth: CGFloat
         public var historyWidth: CGFloat
         public var historyMaxHeight: CGFloat
-        public var inputWidth: CGFloat
         public var timerBarHeight: CGFloat
         public var iconButtonSize: CGFloat
         public var hairline: CGFloat
         public var shadowRadius: CGFloat
         public var suggestionRowHeight: CGFloat
-        public var focusGlowWidth: CGFloat = 3
     }
 
     public struct Typography {
@@ -94,11 +91,16 @@ public struct WalkieTheme: Identifiable {
         public var hover: Double
         public var stateToggle: Double
         public var sendFly: Double
+        public var sentHold: Double
+        public var sentFade: Double
 
         public var popInAnimation: Animation { .spring(duration: popIn, bounce: 0.15) }
         public var popOutAnimation: Animation { .easeOut(duration: popOut) }
         public var hoverAnimation: Animation { .easeInOut(duration: hover) }
         public var sendFlyAnimation: Animation { .easeIn(duration: sendFly) }
+        public var sentFadeAnimation: Animation { .easeOut(duration: sentFade).delay(sendFly + sentHold) }
+        /// From pressing Enter until nothing is left on screen.
+        public var sentTotal: Double { sendFly + sentHold + sentFade }
         public var toggleAnimation: Animation { .spring(duration: stateToggle, bounce: 0.1) }
     }
 
@@ -134,15 +136,13 @@ public struct WalkieTheme: Identifiable {
         m.stackSpacing *= factor
         m.rowSpacing *= factor
         m.sectionSpacing *= factor
-        m.popWidth *= factor
+        m.cardWidth *= factor
         m.historyWidth *= factor
         m.historyMaxHeight *= factor
-        m.inputWidth *= factor
         m.timerBarHeight *= factor
         m.iconButtonSize *= factor
         m.shadowRadius *= factor
         m.suggestionRowHeight *= factor
-        m.focusGlowWidth *= factor
         t.metrics = m
         var ty = typography
         ty.bodySize *= factor
@@ -214,10 +214,9 @@ public extension WalkieTheme {
             stackSpacing: 8,
             rowSpacing: 6,
             sectionSpacing: 12,
-            popWidth: 280,
+            cardWidth: 280,
             historyWidth: 320,
             historyMaxHeight: 340,
-            inputWidth: 320,
             timerBarHeight: 2,
             iconButtonSize: 22,
             hairline: 0.5,
@@ -232,7 +231,7 @@ public extension WalkieTheme {
             bodyWeight: .regular,
             emphasisWeight: .semibold
         ),
-        motion: Motion(popIn: 0.28, popOut: 0.35, snap: 0.22, hover: 0.12, stateToggle: 0.25, sendFly: 0.4),
+        motion: Motion(popIn: 0.28, popOut: 0.35, snap: 0.22, hover: 0.12, stateToggle: 0.25, sendFly: 0.12, sentHold: 0.25, sentFade: 0.15),
         opacity: Opacities(idleAvatar: 0.45, idleSaturation: 0.0, disabled: 0.4, secondaryControls: 0.7),
         materials: Materials(card: .hudWindow, blending: .behindWindow, forceDarkAppearance: true)
     )
@@ -274,14 +273,12 @@ public extension WalkieTheme {
         t.colors.avatarStroke = t.colors.cardFill
         t.colors.overflowFill = Color(red: 0.86, green: 0.81, blue: 0.71)
         t.colors.shadow = Color(white: 0.0, opacity: 0.20)
-        t.colors.focusGlow = ink.opacity(0.14)
         // Tall enough for a pinned message and the input bar above a full History.
         t.metrics.canvasSize.height = 700
         t.metrics.canvasPadding = 6
         t.metrics.cardCornerRadius = 10
         t.metrics.cardPadding = 14
         t.metrics.rowSpacing = 8
-        t.metrics.inputWidth = t.metrics.popWidth
         t.metrics.timerBarHeight = 3
         t.metrics.hairline = 1
         t.materials.forceDarkAppearance = false

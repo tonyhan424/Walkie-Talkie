@@ -20,35 +20,65 @@ struct VisualEffectBlur: NSViewRepresentable {
     }
 }
 
-/// Standard translucent card used by pops, history, input and lobby.
+/// The one card behind pops, history, input and lobby.
 struct WalkieCard: ViewModifier {
     @Environment(\.walkieTheme) private var theme
     var highlighted = false
     var radius: CGFloat?
+    /// False while a surrounding card is drawn instead. A flag rather than an `if`
+    /// around the modifier, so the content (and the text field in it) stays the same view.
+    var isVisible = true
 
     func body(content: Content) -> some View {
         let r = radius ?? theme.metrics.cardCornerRadius
         let shape = RoundedRectangle(cornerRadius: r, style: .continuous)
         content
             .background {
-                ZStack {
-                    VisualEffectBlur(material: theme.materials.card, blending: theme.materials.blending)
-                    theme.colors.cardFill
-                    if highlighted { theme.colors.mentionFill }
+                if isVisible {
+                    ZStack {
+                        VisualEffectBlur(material: theme.materials.card, blending: theme.materials.blending)
+                        theme.colors.cardFill
+                        if highlighted { theme.colors.mentionFill }
+                    }
+                    .clipShape(shape)
+                    .transition(.identity)
                 }
-                .clipShape(shape)
             }
             .overlay {
-                shape.strokeBorder(highlighted ? theme.colors.mentionStroke : theme.colors.cardStroke,
-                                   lineWidth: theme.metrics.hairline)
+                if isVisible {
+                    shape.strokeBorder(highlighted ? theme.colors.mentionStroke : theme.colors.cardStroke,
+                                       lineWidth: theme.metrics.hairline)
+                        .transition(.identity)
+                }
             }
-            .shadow(color: theme.colors.shadow, radius: theme.metrics.shadowRadius, y: 2)
+            .shadow(color: isVisible ? theme.colors.shadow : .clear, radius: theme.metrics.shadowRadius, y: 2)
     }
 }
 
 extension View {
-    func walkieCard(highlighted: Bool = false, radius: CGFloat? = nil) -> some View {
-        modifier(WalkieCard(highlighted: highlighted, radius: radius))
+    func walkieCard(highlighted: Bool = false, radius: CGFloat? = nil, isVisible: Bool = true) -> some View {
+        modifier(WalkieCard(highlighted: highlighted, radius: radius, isVisible: isVisible))
+    }
+}
+
+/// "Name  message": how one line of a conversation looks, whether it is on
+/// screen, being typed or just sent.
+struct ConversationLine: View {
+    @Environment(\.walkieTheme) private var theme
+    /// Shown as "You" for your own lines.
+    var name = ""
+    var isSelf = false
+    let text: String
+
+    var body: some View {
+        styledName + Text(text).font(theme.typography.body).foregroundColor(theme.colors.textPrimary)
+    }
+
+    private var styledName: Text {
+        Text(isSelf ? "You" : name)
+            .font(theme.typography.bodyEmphasis)
+            .foregroundColor(isSelf ? theme.colors.textSecondary : theme.colors.accent)
+            + Text("  ").font(theme.typography.body)
     }
 }
 
