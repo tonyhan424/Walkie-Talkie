@@ -32,6 +32,8 @@ export const config = Object.freeze({
   replyWindowMs: num('REPLY_WINDOW_MS', 120_000),
   /** Pending confirmations expire after this long even if not everyone confirmed. */
   confirmationTtlMs: num('CONFIRMATION_TTL_MS', 24 * 60 * 60 * 1000),
+  /** Threads clear this long after their last message, unless a confirmation in them is still pending. */
+  threadTtlMs: num('THREAD_TTL_MS', 5 * 60 * 1000),
   /** Empty rooms (and their threads) are discarded after this grace period. */
   emptyRoomTtlMs: num('EMPTY_ROOM_TTL_MS', 30 * 60 * 1000),
 

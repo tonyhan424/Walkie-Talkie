@@ -20,6 +20,10 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
   const router = new EventRouter({ logger });
   /** roomId -> timeout handle for deleting empty rooms */
   const emptyRoomTimers = new Map();
+  /** threadId -> timeout handle for clearing quiet threads */
+  const threadTimers = new Map();
+  /** threadId -> thread that just cleared; a reply already being typed brings it back */
+  const clearedThreads = new Map();
 
   // ---------- helpers ----------
 
@@ -69,6 +73,32 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
     }, config.emptyRoomTtlMs);
     timer.unref?.();
     emptyRoomTimers.set(roomId, timer);
+  };
+
+  const setThreadTimer = (threadId, ms, onFire) => {
+    clearTimeout(threadTimers.get(threadId));
+    const timer = setTimeout(() => {
+      threadTimers.delete(threadId);
+      Promise.resolve(onFire()).catch((err) => logger.error?.('[relay] clearing a thread failed', err));
+    }, ms);
+    timer.unref?.();
+    threadTimers.set(threadId, timer);
+  };
+
+  /** (Re)start the countdown that clears a thread from everyone's History. */
+  const scheduleThreadClear = (roomId, threadId) => {
+    setThreadTimer(threadId, config.threadTtlMs, async () => {
+      const thread = await repo.getThread(roomId, threadId);
+      if (!thread) return;
+      const isPending = (await repo.listConfirmations(roomId))
+        .some(({ message }) => message.threadId === threadId || message.id === thread.root.id);
+      if (isPending) return scheduleThreadClear(roomId, threadId);
+      await repo.deleteThread(roomId, threadId);
+      clearedThreads.set(threadId, thread);
+      setThreadTimer(threadId, config.replyWindowMs, () => clearedThreads.delete(threadId));
+      // Nobody closed it, so there is no "deleted thread" note and closedBy is empty.
+      hub.publish(roomId, { type: ServerEvents.THREAD_CLOSED, data: { threadId, closedBy: '' } });
+    });
   };
 
   const createUniqueRoom = async () => {
@@ -278,6 +308,10 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
     const text = validateText(data.text);
 
     let thread = data.threadId ? await repo.getThread(roomId, data.threadId) : null;
+    if (!thread && clearedThreads.get(data.threadId)?.roomId === roomId) {
+      thread = clearedThreads.get(data.threadId);
+      clearedThreads.delete(data.threadId);
+    }
     let created = false;
     if (!thread && data.messageId) {
       thread = await repo.findThreadByRootMessage(roomId, data.messageId);
@@ -310,6 +344,7 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
     };
     thread.replies.push(reply);
     await repo.putThread(roomId, thread);
+    scheduleThreadClear(roomId, thread.id);
 
     // A confirmation reply is in the thread and is also tracked like any other
     // confirmation, under the reply's id.
@@ -376,6 +411,9 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
     dispose: () => {
       for (const t of emptyRoomTimers.values()) clearTimeout(t);
       emptyRoomTimers.clear();
+      for (const t of threadTimers.values()) clearTimeout(t);
+      threadTimers.clear();
+      clearedThreads.clear();
     },
   };
 }

@@ -15,10 +15,10 @@ A floating, screen-share-invisible macOS overlay for quick messages with teammat
 cd server
 npm install
 npm start            # ws://localhost:8787/ws  (health check: http://localhost:8787/healthz)
-npm test             # 10 integration tests over real sockets
+npm test             # 11 integration tests over real sockets
 ```
 
-You can override settings with environment variables: `PORT`, `MAX_MESSAGE_CHARS` (default 140), `REPLY_WINDOW_MS`, `CONFIRMATION_TTL_MS`, `EMPTY_ROOM_TTL_MS`, `HEARTBEAT_TIMEOUT_MS`. See `server/src/config.js`.
+You can override settings with environment variables: `PORT`, `MAX_MESSAGE_CHARS` (default 140), `REPLY_WINDOW_MS`, `CONFIRMATION_TTL_MS`, `THREAD_TTL_MS` (default 300000), `EMPTY_ROOM_TTL_MS`, `HEARTBEAT_TIMEOUT_MS`. See `server/src/config.js`.
 
 To use it with teammates on the same network, start it with `HOST=0.0.0.0` (the default). Then have everyone set the server to `ws://<your-LAN-IP>:8787/ws` (click the gear icon in the lobby card).
 
@@ -76,7 +76,7 @@ Note: a global `⇧Tab` hotkey takes over the normal "move focus back" shortcut 
 - **Input bar.** Long messages wrap and the bar grows downward (upward in the bottom corners), so you always see the whole message. When you send, the message flies off to the right and leaves "Sent" behind for a moment.
 - **One pop at a time.** A normal message fades after 6 seconds, with a shrinking bar. Hovering pauses the fade and shows **Reply**. A newer normal message replaces an older one, but never replaces an @mention aimed at you or a pinned Confirmation. Mentions and confirmations that arrive while another one is showing wait in a queue, so they're never lost. Mentions play a quiet "Tink" (you can turn this off). Everything else is silent.
 - **Confirmation.** It stays pinned until you press `⇧Tab` or click the button. The card then shows **Confirmed** and fades after 6 seconds, like a normal message. Press `⇧Tab` again in that time to reply, which starts a thread. Confirming sends a silent check back, and History shows who has confirmed and who is still pending. It clears once everyone confirms. A reply in a thread can be a confirmation too: the card shows the thread above it, and closing the thread does not cancel it.
-- **Mini threads.** Replying to a pop turns that message into a thread in History. It stays until anyone clicks **Close**. The person who closes it gets a 3-second "Thread closed — Undo" bar. After that, the server deletes the thread for everyone and sends the room a fading "{Name} deleted thread" note.
+- **Mini threads.** Replying to a pop turns that message into a thread in History. It clears for everyone 5 minutes after its last message, or as soon as anyone clicks **Close**. It stays while a confirmation in it is still waiting on someone. The person who closes it gets a 3-second "Thread closed — Undo" bar. After that, the server deletes the thread for everyone and sends the room a fading "{Name} deleted thread" note.
 - **Name colors.** In History, each person has their own pastel name color, and keeps it for as long as you are in the room. With more than 8 people, some share.
 - **History order.** Messages still waiting for confirmation come first, newest at the top, followed by threads with the latest activity first. The window grows to a fixed height, then scrolls.
 - **Limits.** The 140-character cap is enforced in the UI (a live counter) and again on the server, which replies with a `too_long` error. There is no send cooldown.
@@ -115,7 +115,7 @@ Extension points:
 
 ## Privacy
 
-Normal messages are never written anywhere. The relay keeps each one in memory for 2 minutes (`REPLY_WINDOW_MS`) so a teammate can reply to it, which turns it into a thread. After that, it's gone. Confirmations and threads live only in the relay's memory. They disappear when they're resolved or closed, when a room has been empty for 30 minutes, or when the relay restarts.
+Normal messages are never written anywhere. The relay keeps each one in memory for 2 minutes (`REPLY_WINDOW_MS`) so a teammate can reply to it, which turns it into a thread. After that, it's gone. Confirmations and threads live only in the relay's memory. They disappear when they're resolved or closed, when a thread has been quiet for 5 minutes, when a room has been empty for 30 minutes, or when the relay restarts.
 
 ## Wire protocol
 

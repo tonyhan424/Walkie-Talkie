@@ -19,8 +19,8 @@ before(async () => {
 after(async () => { await server.close(); });
 
 /** Test client that buffers frames and lets tests await a specific event type. */
-async function client(displayName) {
-  const ws = new WebSocket(url);
+async function client(displayName, to = url) {
+  const ws = new WebSocket(to);
   const inbox = [];
   const waiters = [];
   ws.on('message', (raw) => {
@@ -53,7 +53,11 @@ async function client(displayName) {
 }
 
 async function room(...names) {
-  const [first, ...rest] = await Promise.all(names.map(client));
+  const [first, ...rest] = await Promise.all(names.map((n) => client(n)));
+  return join(first, rest);
+}
+
+async function join(first, rest) {
   first.send('join_room', { create: true, auth: { provider: 'anonymous', displayName: first.displayName } });
   const joined = (await first.next('room_joined')).data;
   first.self = joined.self;
@@ -215,6 +219,34 @@ test('a thread reply can ask for confirmation', async () => {
   c.send('confirm_message', { messageId: ask.id });
   assert.equal((await b.next('confirmation_resolved')).data.messageId, ask.id);
   [a, b, c].forEach((x) => x.close());
+});
+
+test('quiet threads clear for everyone, but not while a confirmation in them is pending', async () => {
+  const own = buildServer({ config: { port: 0, host: '127.0.0.1', threadTtlMs: 200 }, logger: quiet });
+  const { port } = await own.listen();
+  const to = `ws://127.0.0.1:${port}/ws`;
+  const { clients: [a, b] } = await join(await client('A', to), [await client('B', to)]);
+
+  a.send('send_message', { text: 'lunch?' });
+  const root = (await b.next('message')).data.message;
+  b.send('reply_thread', { messageId: root.id, text: 'yes' });
+  const { thread } = (await a.next('thread_updated')).data;
+  await sleep(120);
+  b.send('reply_thread', { threadId: thread.id, text: 'noon' });
+  await a.nothing('thread_closed', 120); // the reply restarted the countdown
+  assert.equal((await b.next('thread_closed')).data.threadId, thread.id);
+  await a.next('thread_closed');
+  await a.nothing('message', 20); // no "deleted thread" note
+
+  // A reply that was being typed as it cleared brings the conversation back.
+  a.send('reply_thread', { threadId: thread.id, text: 'ok?', requiresConfirmation: true });
+  const back = (await b.next('thread_updated', (x) => x.reply.text === 'ok?')).data;
+  assert.equal(back.thread.replies.length, 3);
+  await b.nothing('thread_closed', 300);
+  b.send('confirm_message', { messageId: back.reply.id });
+  assert.equal((await b.next('thread_closed')).data.threadId, thread.id);
+  a.close(); b.close();
+  await own.close();
 });
 
 test('presence updates fan out and leaving notifies the room', async () => {
