@@ -256,8 +256,6 @@ public final class OverlayController {
             cancelInput()
         case .tooLong(let limit):
             input.feedback = "Keep it under \(limit) characters."
-        case .coolingDown(let remaining):
-            input.feedback = "Cooling down… \(Int(remaining.rounded(.up)))s"
         case .notInRoom:
             input.feedback = "Not connected. Retrying…"
         }

@@ -34,15 +34,15 @@ final class RoomSessionTests: XCTestCase {
         let ben = Member(userId: "ben", displayName: "Ben")
         transport.deliver(.roomJoined(RoomSnapshot(
             room: RoomInfo(roomId: "room_1", roomCode: "ABC234"), selfMember: me, members: [me, ben],
-            confirmations: [], threads: [], limits: RoomLimits(maxMessageChars: 10, sendCooldownMs: 10_000),
-            cooldownUntil: .distantPast, serverTime: Date())))
+            confirmations: [], threads: [], limits: RoomLimits(maxMessageChars: 10),
+            serverTime: Date())))
     }
 
     private func message(_ id: String, kind: MessageKind = .normal, mentions: [String] = []) -> ChatMessage {
         ChatMessage(id: id, roomId: "room_1", kind: kind, senderId: "ben", senderName: "Ben", text: "hi", mentions: mentions)
     }
 
-    func testSendEnforcesCapAndCooldown() async {
+    func testSendEnforcesCapAndAllowsBackToBackMessages() async {
         XCTAssertEqual(session.send("this is too long"), .tooLong(limit: 10))
         XCTAssertEqual(session.send("   "), .empty)
         XCTAssertEqual(session.send("hey @ben"), .sent)
@@ -50,8 +50,7 @@ final class RoomSessionTests: XCTestCase {
         XCTAssertEqual(text, "hey @ben")
         XCTAssertFalse(confirm)
         XCTAssertEqual(mentions, ["ben"])
-        guard case .coolingDown(let left) = session.send("again") else { return XCTFail() }
-        XCTAssertGreaterThan(left, 9)
+        XCTAssertEqual(session.send("again"), .sent)
     }
 
     func testNormalPopFadesAndHoverPauses() async throws {

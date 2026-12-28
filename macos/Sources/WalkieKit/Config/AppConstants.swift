@@ -5,8 +5,6 @@ import Foundation
 public enum AppConstants {
     /// Default per-message character cap (mirrors the server's MAX_MESSAGE_CHARS).
     public static let defaultMaxMessageChars = 140
-    /// Default send cooldown (mirrors the server's SEND_COOLDOWN_MS).
-    public static let defaultSendCooldown: TimeInterval = 10
     /// How long a normal pop stays before fading out.
     public static let defaultFadeDuration: TimeInterval = 6
     /// How long a card shows "Confirmed" before it goes away.

@@ -3,7 +3,7 @@ import { buildServer } from './server.js';
 const server = buildServer();
 const address = await server.listen();
 console.log(`[walkie-relay] listening on ws://${address.address}:${address.port}/ws`);
-console.log(`[walkie-relay] limits: ${server.config.maxMessageChars} chars, ${server.config.sendCooldownMs / 1000}s cooldown`);
+console.log(`[walkie-relay] limits: ${server.config.maxMessageChars} chars`);
 
 const shutdown = async (signal) => {
   console.log(`[walkie-relay] ${signal} received, shutting down`);

@@ -13,7 +13,7 @@ if (!appPath) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const quiet = { info() {}, log() {}, warn() {}, error: console.error };
-const server = buildServer({ config: { host: '127.0.0.1', port: 0, sendCooldownMs: 1000 }, logger: quiet });
+const server = buildServer({ config: { host: '127.0.0.1', port: 0 }, logger: quiet });
 const { port } = await server.listen();
 const url = `ws://127.0.0.1:${port}/ws`;
 

@@ -18,7 +18,7 @@ npm start            # ws://localhost:8787/ws  (health check: http://localhost:8
 npm test             # 8 integration tests over real sockets
 ```
 
-You can override settings with environment variables: `PORT`, `MAX_MESSAGE_CHARS` (default 140), `SEND_COOLDOWN_MS` (default 10000), `REPLY_WINDOW_MS`, `CONFIRMATION_TTL_MS`, `EMPTY_ROOM_TTL_MS`, `HEARTBEAT_TIMEOUT_MS`. See `server/src/config.js`.
+You can override settings with environment variables: `PORT`, `MAX_MESSAGE_CHARS` (default 140), `REPLY_WINDOW_MS`, `CONFIRMATION_TTL_MS`, `EMPTY_ROOM_TTL_MS`, `HEARTBEAT_TIMEOUT_MS`. See `server/src/config.js`.
 
 To use it with teammates on the same network, start it with `HOST=0.0.0.0` (the default). Then have everyone set the server to `ws://<your-LAN-IP>:8787/ws` (click the gear icon in the lobby card).
 
@@ -57,7 +57,7 @@ Or let two scripted teammates (Sam and Maya) walk you through replying and confi
 | Key | Action |
 | --- | --- |
 | `⇧Tab` (global) | Answer what is on screen: **confirm** a pinned Confirmation, or **reply** to a message. With nothing showing, start a new message. Press it again to close the bar. It remembers the app you were in. |
-| `Enter` | Send, start the 10-second cooldown, close the bar and put focus back where you were typing |
+| `Enter` | Send, close the bar and put focus back where you were typing |
 | `Tab` | In a new message, turn **Confirmation** on or off (the circle in the input bar) |
 | `⌘Enter` | Send as a **Confirmation** without turning the circle on |
 | `Esc` | Clear the text, close the bar and put focus back |
@@ -78,7 +78,7 @@ Note: a global `⇧Tab` hotkey takes over the normal "move focus back" shortcut 
 - **Confirmation.** It stays pinned until you press `⇧Tab` or click the button. The card shows **Confirmed** for a moment, then goes away. Confirming sends a silent check back, and History shows who has confirmed and who is still pending. It clears once everyone confirms.
 - **Mini threads.** Replying to a pop turns that message into a thread in History. It stays until anyone clicks **Close**. The person who closes it gets a 3-second "Thread closed — Undo" bar. After that, the server deletes the thread for everyone and sends the room a fading "{Name} deleted thread" note.
 - **History order.** Messages still waiting for confirmation come first, newest at the top, followed by threads with the latest activity first. The window grows to a fixed height, then scrolls.
-- **Limits.** The 140-character cap and the 10-second cooldown are enforced in the UI (a live counter and a draining ring) and again on the server, which replies with `cooldown` / `too_long` errors.
+- **Limits.** The 140-character cap is enforced in the UI (a live counter) and again on the server, which replies with a `too_long` error. There is no send cooldown.
 
 ## Architecture
 

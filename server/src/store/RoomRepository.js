@@ -44,9 +44,6 @@ export class RoomRepository {
   /** @returns {Promise<Thread|null>} */ async findThreadByRootMessage(_roomId, _messageId) { throw notImplemented(); }
   /** @returns {Promise<boolean>} true if something was deleted */ async deleteThread(_roomId, _threadId) { throw notImplemented(); }
   /** @returns {Promise<Thread[]>} */ async listThreads(_roomId) { throw notImplemented(); }
-
-  /** @returns {Promise<number>} epoch ms, 0 if none */ async getCooldownUntil(_roomId, _userId) { throw notImplemented(); }
-  async setCooldownUntil(_roomId, _userId, _until) { throw notImplemented(); }
 }
 
 function notImplemented() {

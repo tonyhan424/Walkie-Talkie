@@ -40,18 +40,6 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
     return text;
   };
 
-  /** Throws if the user is cooling down, otherwise starts a new cooldown and returns its end. */
-  const takeCooldown = async (roomId, userId) => {
-    const t = now();
-    const until = await repo.getCooldownUntil(roomId, userId);
-    if (until > t) {
-      throw new ProtocolError(ErrorCodes.COOLDOWN, 'Slow down a little', { retryAfterMs: until - t, cooldownUntil: until });
-    }
-    const next = t + config.sendCooldownMs;
-    await repo.setCooldownUntil(roomId, userId, next);
-    return next;
-  };
-
   const markActive = async (roomId, userId) => {
     const t = now();
     const m = await repo.updateMember(roomId, userId, { presence: 'active', lastActiveAt: t });
@@ -192,8 +180,9 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
       members: (await repo.listMembers(room.roomId)).map(publicMember),
       confirmations: (await repo.listConfirmations(room.roomId)).map(confirmationView),
       threads: await repo.listThreads(room.roomId),
-      limits: { maxMessageChars: config.maxMessageChars, sendCooldownMs: config.sendCooldownMs },
-      cooldownUntil: await repo.getCooldownUntil(room.roomId, identity.userId),
+      // There is no send cooldown. Older app builds still require the cooldown fields here and in send_ack.
+      limits: { maxMessageChars: config.maxMessageChars, sendCooldownMs: 0 },
+      cooldownUntil: 0,
       serverTime: t,
     }, requestId);
   });
@@ -220,7 +209,6 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
   router.on(ClientEvents.SEND_MESSAGE, async (conn, data, { requestId }) => {
     const roomId = requireRoom(conn);
     const text = validateText(data.text);
-    const cooldownUntil = await takeCooldown(roomId, conn.userId);
     const requiresConfirmation = data.requiresConfirmation === true;
     const sender = await markActive(roomId, conn.userId);
 
@@ -251,7 +239,7 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
     conn.send(ServerEvents.SEND_ACK, {
       clientMessageId: typeof data.clientMessageId === 'string' ? data.clientMessageId : null,
       message,
-      cooldownUntil,
+      cooldownUntil: 0,
     }, requestId);
     if (sender) {
       hub.publish(roomId, {
@@ -284,7 +272,6 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
     if (!data.threadId && !data.messageId) throw new ProtocolError(ErrorCodes.BAD_REQUEST, 'threadId or messageId is required');
     const text = validateText(data.text);
 
-    // Resolve the target before taking the cooldown so a stale reply does not cost a send.
     let thread = data.threadId ? await repo.getThread(roomId, data.threadId) : null;
     let created = false;
     if (!thread && data.messageId) {
@@ -302,7 +289,6 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
     }
     if (!thread) throw new ProtocolError(ErrorCodes.NOT_FOUND, 'That thread was closed');
 
-    const cooldownUntil = await takeCooldown(roomId, conn.userId);
     const sender = await markActive(roomId, conn.userId);
     const reply = {
       id: newId('rep'),
@@ -321,7 +307,7 @@ export function createRelay({ repo, hub, auth, config, now = () => Date.now(), l
     conn.send(ServerEvents.SEND_ACK, {
       clientMessageId: typeof data.clientMessageId === 'string' ? data.clientMessageId : null,
       threadId: thread.id,
-      cooldownUntil,
+      cooldownUntil: 0,
     }, requestId);
   });
 

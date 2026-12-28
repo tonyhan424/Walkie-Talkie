@@ -44,7 +44,6 @@ export const ErrorCodes = Object.freeze({
   AUTH_FAILED: 'auth_failed',
   TOO_LONG: 'too_long',
   EMPTY: 'empty',
-  COOLDOWN: 'cooldown',
   NOT_FOUND: 'not_found',
   FORBIDDEN: 'forbidden',
 });

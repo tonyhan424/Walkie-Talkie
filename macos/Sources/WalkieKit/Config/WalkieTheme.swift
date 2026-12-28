@@ -60,8 +60,6 @@ public struct WalkieTheme: Identifiable {
         public var historyMaxHeight: CGFloat
         public var inputWidth: CGFloat
         public var timerBarHeight: CGFloat
-        public var cooldownRingSize: CGFloat
-        public var cooldownRingWidth: CGFloat
         public var iconButtonSize: CGFloat
         public var hairline: CGFloat
         public var shadowRadius: CGFloat
@@ -136,8 +134,6 @@ public struct WalkieTheme: Identifiable {
         m.historyMaxHeight *= factor
         m.inputWidth *= factor
         m.timerBarHeight *= factor
-        m.cooldownRingSize *= factor
-        m.cooldownRingWidth *= factor
         m.iconButtonSize *= factor
         m.shadowRadius *= factor
         m.suggestionRowHeight *= factor
@@ -208,8 +204,6 @@ public extension WalkieTheme {
             historyMaxHeight: 340,
             inputWidth: 320,
             timerBarHeight: 2,
-            cooldownRingSize: 16,
-            cooldownRingWidth: 2,
             iconButtonSize: 22,
             hairline: 0.5,
             shadowRadius: 10,

@@ -24,7 +24,6 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(snap.room.roomCode, "ABC234")
         XCTAssertEqual(snap.selfMember.userId, "u1")
         XCTAssertEqual(snap.confirmations.first?.message.kind, .confirmation)
-        XCTAssertEqual(snap.limits.sendCooldown, 10)
     }
 
     func testDecodesConfirmationUpdateAndUnknown() throws {

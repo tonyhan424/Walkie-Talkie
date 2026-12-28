@@ -12,7 +12,6 @@ public enum SendOutcome: Equatable, Sendable {
     case sent
     case empty
     case tooLong(limit: Int)
-    case coolingDown(remaining: TimeInterval)
     case notInRoom
 }
 
@@ -34,7 +33,7 @@ public enum SummonAction: Equatable, Sendable {
     case ignore
 }
 
-/// The messaging engine: room state, pop arbitration, cooldown and the
+/// The messaging engine: room state, pop arbitration and the
 /// close-with-undo flow. It only speaks `RoomTransport` and `AuthProvider`,
 /// and knows nothing about AppKit or SwiftUI.
 @MainActor
@@ -51,7 +50,6 @@ public final class RoomSession {
     public private(set) var confirmations: [PendingConfirmation] = []
     public private(set) var threads: [MiniThread] = []
     public private(set) var pendingClose: PendingThreadClose?
-    public private(set) var cooldownUntil: Date = .distantPast
     public private(set) var lastError: String?
     public private(set) var isJoining = false
     public private(set) var pops = PopArbiter()
@@ -82,8 +80,6 @@ public final class RoomSession {
     @ObservationIgnored private var undoTask: Task<Void, Never>?
     @ObservationIgnored private var confirmedTask: Task<Void, Never>?
     @ObservationIgnored private var joinIntent: JoinIntent?
-    /// Local clock minus server clock, applied to server deadlines (cooldowns).
-    @ObservationIgnored private var clockOffset: TimeInterval = 0
     @ObservationIgnored private var isPopHovered = false
     /// You are replying to the visible pop: it neither fades nor gets replaced.
     @ObservationIgnored private var isPopHeld = false
@@ -136,16 +132,6 @@ public final class RoomSession {
     public func member(_ id: UserID) -> Member? { members.first { $0.userId == id } }
 
     public func confirmation(_ id: MessageID) -> PendingConfirmation? { confirmations.first { $0.id == id } }
-
-    public func cooldownRemaining(at date: Date? = nil) -> TimeInterval {
-        max(0, cooldownUntil.timeIntervalSince(date ?? now()))
-    }
-
-    /// Fraction of the cooldown left (1 → just sent, 0 → ready).
-    public func cooldownProgress(at date: Date? = nil) -> Double {
-        let total = limits.sendCooldown
-        return total > 0 ? min(1, cooldownRemaining(at: date) / total) : 0
-    }
 
     public func popProgress(at date: Date) -> Double { fade?.progress(at: date) ?? 1 }
 
@@ -213,8 +199,6 @@ public final class RoomSession {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .empty }
         guard text.count <= limits.maxMessageChars else { return .tooLong(limit: limits.maxMessageChars) }
-        let remaining = cooldownRemaining()
-        guard remaining <= 0 else { return .coolingDown(remaining: remaining) }
 
         let clientId = UUID().uuidString
         switch replyTo {
@@ -227,8 +211,6 @@ public final class RoomSession {
         case .thread(let id, _)?:
             transport.send(.replyThread(clientMessageId: clientId, threadId: id, messageId: nil, text: text))
         }
-        // Optimistic cooldown; the server's ack (or cooldown error) corrects it.
-        cooldownUntil = now().addingTimeInterval(limits.sendCooldown)
         if let id = selfId { touch(id) }
         return .sent
     }
@@ -409,7 +391,6 @@ public final class RoomSession {
         case .message(let m):
             receive(m)
         case .sendAck(let ack):
-            cooldownUntil = ack.cooldownUntil.addingTimeInterval(clockOffset)
             if let m = ack.message, m.kind == .confirmation, confirmation(m.id) == nil {
                 let expected = teammates.map(\.userId)
                 confirmations.append(PendingConfirmation(message: m, expectedUserIds: expected, createdAt: m.sentAt))
@@ -443,7 +424,6 @@ public final class RoomSession {
     }
 
     private func apply(_ snap: RoomSnapshot) {
-        clockOffset = now().timeIntervalSince(snap.serverTime)
         let isNewRoom = room?.roomId != snap.room.roomId
         room = snap.room
         selfMember = snap.selfMember
@@ -451,7 +431,6 @@ public final class RoomSession {
         limits = snap.limits
         confirmations = snap.confirmations
         threads = snap.threads
-        cooldownUntil = snap.cooldownUntil.addingTimeInterval(clockOffset)
         isJoining = false
         lastError = nil
         // Reconnects should rejoin the same room rather than create another.
@@ -491,8 +470,6 @@ public final class RoomSession {
 
     private func handle(_ err: ServerError) {
         switch err.code {
-        case "cooldown":
-            if let ms = err.retryAfterMs { cooldownUntil = now().addingTimeInterval(TimeInterval(ms) / 1000) }
         case "room_not_found", "room_full", "auth_failed":
             isJoining = false
             joinIntent = nil

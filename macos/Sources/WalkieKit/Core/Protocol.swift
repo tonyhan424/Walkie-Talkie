@@ -109,11 +109,10 @@ public struct RoomSnapshot: Decodable, Sendable, Equatable {
     public var confirmations: [PendingConfirmation]
     public var threads: [MiniThread]
     public var limits: RoomLimits
-    public var cooldownUntil: Date
     public var serverTime: Date
 
     private enum CodingKeys: String, CodingKey {
-        case room, selfMember = "self", members, confirmations, threads, limits, cooldownUntil, serverTime
+        case room, selfMember = "self", members, confirmations, threads, limits, serverTime
     }
 }
 
@@ -127,7 +126,6 @@ public struct SendAck: Decodable, Sendable, Equatable {
     public var clientMessageId: String?
     public var message: ChatMessage?
     public var threadId: ThreadID?
-    public var cooldownUntil: Date
 }
 
 public struct ConfirmationChange: Decodable, Sendable, Equatable {
@@ -153,9 +151,6 @@ public struct ServerError: Decodable, Sendable, Equatable, Error {
     public var code: String
     public var message: String
     public var event: String?
-    public var retryAfterMs: Int?
-
-    public var isCooldown: Bool { code == "cooldown" }
 }
 
 public enum ServerEvent: Sendable, Equatable {

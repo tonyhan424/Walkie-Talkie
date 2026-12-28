@@ -135,19 +135,12 @@ public struct RoomInfo: Codable, Hashable, Sendable {
 
 public struct RoomLimits: Codable, Hashable, Sendable {
     public var maxMessageChars: Int
-    public var sendCooldownMs: Int
 
-    public var sendCooldown: TimeInterval { TimeInterval(sendCooldownMs) / 1000 }
-
-    public init(maxMessageChars: Int, sendCooldownMs: Int) {
+    public init(maxMessageChars: Int) {
         self.maxMessageChars = maxMessageChars
-        self.sendCooldownMs = sendCooldownMs
     }
 
-    public static let defaults = RoomLimits(
-        maxMessageChars: AppConstants.defaultMaxMessageChars,
-        sendCooldownMs: Int(AppConstants.defaultSendCooldown * 1000)
-    )
+    public static let defaults = RoomLimits(maxMessageChars: AppConstants.defaultMaxMessageChars)
 }
 
 /// What a reply is aimed at: an ephemeral message (promotes it to a thread) or an existing thread.

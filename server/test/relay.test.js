@@ -9,7 +9,7 @@ const quiet = { info() {}, warn() {}, error: console.error };
 
 before(async () => {
   server = buildServer({
-    config: { port: 0, host: '127.0.0.1', sendCooldownMs: 300, maxMessageChars: 20, emptyRoomTtlMs: 50 },
+    config: { port: 0, host: '127.0.0.1', maxMessageChars: 20, emptyRoomTtlMs: 50 },
     logger: quiet,
   });
   const addr = await server.listen();
@@ -80,7 +80,7 @@ test('normal message is broadcast to others only, not to the sender', async () =
   const { clients: [a, b, c] } = await room('A', 'B', 'C');
   a.send('send_message', { text: '  hello   team ', mentions: [b.self.userId, 'usr_bogus'] });
   const ack = await a.next('send_ack');
-  assert.ok(ack.data.cooldownUntil > Date.now());
+  assert.equal(ack.data.message.text, 'hello team');
   const mb = await b.next('message');
   const mc = await c.next('message');
   assert.equal(mb.data.message.text, 'hello team');
@@ -91,19 +91,17 @@ test('normal message is broadcast to others only, not to the sender', async () =
   [a, b, c].forEach((x) => x.close());
 });
 
-test('character cap and cooldown are enforced server-side', async () => {
+test('character cap is enforced and messages can be sent back to back', async () => {
   const { clients: [a, b] } = await room('A', 'B');
   a.send('send_message', { text: 'x'.repeat(21) });
   assert.equal((await a.next('error')).data.code, 'too_long');
   a.send('send_message', { text: '👍🏽'.repeat(20) }); // 20 graphemes is allowed
   await a.next('send_ack');
   a.send('send_message', { text: 'again' });
-  const err = await a.next('error');
-  assert.equal(err.data.code, 'cooldown');
-  assert.ok(err.data.retryAfterMs > 0 && err.data.retryAfterMs <= 300);
-  await sleep(320);
-  a.send('send_message', { text: 'again' });
+  a.send('send_message', { text: 'and again' });
   await a.next('send_ack');
+  await a.next('send_ack');
+  await a.nothing('error');
   a.close(); b.close();
 });
 
@@ -150,7 +148,6 @@ test('reply promotes a message into a thread; close deletes it and broadcasts a 
   assert.equal(created.data.thread.replies.length, 1);
   await b.next('send_ack');
 
-  await sleep(320);
   c.send('reply_thread', { messageId: msg.id, text: 'me too' });
   const second = await a.next('thread_updated', (x) => x.reason === 'reply');
   assert.equal(second.data.thread.id, created.data.thread.id);

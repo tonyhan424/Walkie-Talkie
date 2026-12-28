@@ -140,27 +140,3 @@ struct PopTimerBar: View {
         }
     }
 }
-
-/// Subtle ring that drains while the send cooldown runs.
-struct CooldownRing: View {
-    @Environment(\.walkieTheme) private var theme
-    let session: RoomSession
-
-    var body: some View {
-        let running = session.cooldownUntil > Date()
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !running)) { context in
-            let p = session.cooldownProgress(at: context.date)
-            ZStack {
-                Circle().stroke(theme.colors.timerTrack, lineWidth: theme.metrics.cooldownRingWidth)
-                Circle()
-                    .trim(from: 0, to: p)
-                    .stroke(theme.colors.timerFill,
-                            style: StrokeStyle(lineWidth: theme.metrics.cooldownRingWidth, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            .frame(width: theme.metrics.cooldownRingSize, height: theme.metrics.cooldownRingSize)
-            .opacity(p > 0 ? 1 : 0)
-            .help(p > 0 ? "Cooling down" : "")
-        }
-    }
-}

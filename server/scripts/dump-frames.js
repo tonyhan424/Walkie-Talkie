@@ -6,7 +6,7 @@ import WebSocket from 'ws';
 import { buildServer } from '../src/server.js';
 
 const out = process.argv[2] ?? 'server-frames.jsonl';
-const server = buildServer({ config: { port: 0, host: '127.0.0.1', sendCooldownMs: 150 }, logger: { info() {}, warn() {}, error: console.error } });
+const server = buildServer({ config: { port: 0, host: '127.0.0.1' }, logger: { info() {}, warn() {}, error: console.error } });
 const { port } = await server.listen();
 const frames = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -29,7 +29,7 @@ await sleep(50);
 const benId = b.inbox.find((f) => f.type === 'room_joined').data.self.userId;
 a.send('send_message', { text: 'hi @Ben', mentions: [benId] });
 await sleep(10);
-a.send('send_message', { text: 'too soon' }); // cooldown error
+a.send('send_message', { text: 'x'.repeat(server.config.maxMessageChars + 1) }); // too_long error
 await sleep(200);
 b.send('send_message', { text: 'ship it?', requiresConfirmation: true });
 await sleep(80);

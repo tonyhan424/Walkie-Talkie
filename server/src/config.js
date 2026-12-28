@@ -15,8 +15,6 @@ export const config = Object.freeze({
 
   /** Max characters per message / reply (enforced server-side; clients mirror it). */
   maxMessageChars: num('MAX_MESSAGE_CHARS', 140),
-  /** Per-user send cooldown in ms (applies to send_message and reply_thread). */
-  sendCooldownMs: num('SEND_COOLDOWN_MS', 10_000),
 
   /** Room codes are short, human-typable, and avoid ambiguous glyphs (0/O, 1/I/L). */
   roomCodeLength: num('ROOM_CODE_LENGTH', 6),
